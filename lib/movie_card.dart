@@ -34,12 +34,13 @@ class _MovieCardState extends State<MovieCard> {
   bool _hasFocus = false;
 
   String _getOptimizedImageUrl(String originalUrl) {
-    if (originalUrl.isEmpty) return '';
-    if (originalUrl.contains('lh3.googleusercontent.com') &&
-        !originalUrl.contains('=')) {
-      return '$originalUrl=w400';
+    final trimmed = originalUrl.trim();
+    if (trimmed.isEmpty) return '';
+    if (trimmed.contains('lh3.googleusercontent.com') &&
+        !trimmed.contains('=')) {
+      return '$trimmed=w400';
     }
-    return originalUrl;
+    return trimmed;
   }
 
   String _extractImageUrl() {
