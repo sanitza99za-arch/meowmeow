@@ -1,5 +1,6 @@
 // lib/widgets/home_hub_view.dart
 import 'dart:ui';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../api_service.dart';
 import '../app_theme.dart';
@@ -69,6 +70,16 @@ class HomeHubView extends StatelessWidget {
     return '';
   }
 
+  String _getOptimizedImageUrl(String originalUrl) {
+    final trimmed = originalUrl.trim();
+    if (trimmed.isEmpty) return '';
+    if (trimmed.contains('lh3.googleusercontent.com') &&
+        !trimmed.contains('=')) {
+      return '$trimmed=w400';
+    }
+    return trimmed;
+  }
+
   void _handleItemPress(String categoryKey, dynamic item) {
     if (_isAdultCategory(categoryKey) && !isAdultUnlocked) {
       onAdultLockTriggered();
@@ -85,75 +96,65 @@ class HomeHubView extends StatelessWidget {
     onViewAllCategory(categoryKey);
   }
 
-  Widget _buildPosterImage(String image, bool shouldBlur) {
-    if (shouldBlur) {
-      final Widget blurredContent = image.isNotEmpty
-          ? Image.network(
-              image,
-              fit: BoxFit.cover,
-              cacheWidth: 120,
-              errorBuilder: (_, __, ___) => Container(
-                color: theme.cardColor,
-                alignment: Alignment.center,
-                child: Icon(
-                  Icons.movie_outlined,
-                  size: 20,
-                  color: theme.subtitleColor,
-                ),
-              ),
-            )
-          : Container(
-              color: theme.cardColor,
-              alignment: Alignment.center,
-              child: Icon(
-                Icons.movie_outlined,
-                size: 20,
-                color: theme.subtitleColor,
-              ),
-            );
+  Widget _buildFallbackBox() {
+    return Container(
+      color: theme.cardColor,
+      alignment: Alignment.center,
+      child: Icon(
+        Icons.movie_outlined,
+        size: 20,
+        color: theme.subtitleColor,
+      ),
+    );
+  }
 
-      return SizedBox.expand(
-        child: RepaintBoundary(
-          child: ImageFiltered(
-            imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-            child: ColorFiltered(
-              colorFilter: ColorFilter.mode(
-                Colors.black.withValues(alpha: 0.5),
-                BlendMode.darken,
-              ),
-              child: blurredContent,
-            ),
-          ),
+  Widget _buildPlaceholderBox() {
+    return Container(
+      color: theme.cardColor,
+      alignment: Alignment.center,
+      child: SizedBox(
+        width: 20,
+        height: 20,
+        child: CircularProgressIndicator(
+          strokeWidth: 2,
+          color: theme.accentColor,
         ),
-      );
+      ),
+    );
+  }
+
+  Widget _buildPosterImage(String image, bool shouldBlur) {
+    final optimizedUrl = _getOptimizedImageUrl(image);
+    final int memCacheWidth = shouldBlur ? 120 : 300;
+
+    final Widget imageWidget = optimizedUrl.isNotEmpty
+        ? CachedNetworkImage(
+            imageUrl: optimizedUrl,
+            fit: BoxFit.cover,
+            memCacheWidth: memCacheWidth,
+            placeholder: (_, __) => _buildPlaceholderBox(),
+            errorWidget: (_, __, ___) => _buildFallbackBox(),
+          )
+        : _buildFallbackBox();
+
+    if (!shouldBlur) {
+      return SizedBox.expand(child: imageWidget);
     }
 
-    final Widget baseImage = image.isNotEmpty
-        ? Image.network(
-            image,
-            fit: BoxFit.cover,
-            cacheWidth: 300,
-            errorBuilder: (_, __, ___) => Container(
-              color: theme.cardColor,
-              alignment: Alignment.center,
-              child: Icon(
-                Icons.movie_outlined,
-                size: 20,
-                color: theme.subtitleColor,
-              ),
+    return SizedBox.expand(
+      child: RepaintBoundary(
+        child: ImageFiltered(
+          imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+          child: ColorFiltered(
+            colorFilter: ColorFilter.mode(
+              Colors.black.withValues(alpha: 0.5),
+              BlendMode.darken,
             ),
-          )
-        : Container(
-            color: theme.cardColor,
-            alignment: Alignment.center,
-            child: Icon(
-              Icons.movie_outlined,
-              size: 20,
-              color: theme.subtitleColor,
-            ),
-          );
-
-    return SizedBox.expand(child: baseImage);
+            child: imageWidget,
+          ),
+        ),
+      ),
+    );
   }
 
   @override
