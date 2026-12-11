@@ -1,22 +1,19 @@
 // lib/ad_vip_service.dart
 import 'dart:async';
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:unity_ads_plugin/unity_ads_plugin.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:unity_ads_plugin/unity_ads_plugin.dart';
 
-class AdVipClaimResult {
-  final bool success;
-  final String message;
-  final DateTime? newExpireDate;
+class AdVipClaimStatus {
+  final bool step1Claimed;
+  final bool step2Claimed;
 
-  const AdVipClaimResult({
-    required this.success,
-    required this.message,
-    this.newExpireDate,
+  const AdVipClaimStatus({
+    required this.step1Claimed,
+    required this.step2Claimed,
   });
 }
 
@@ -34,264 +31,285 @@ class AdVipWatchResult {
   });
 }
 
-class AdVipRemoteConfig {
-  final String smartlinkUrl;
-  final String unityGameId;
-  final String unityPlacementId;
-  final bool enableSdkVideo;
-  final bool unityTestMode;
+class AdVipClaimResult {
+  final bool success;
+  final String message;
 
-  const AdVipRemoteConfig({
-    required this.smartlinkUrl,
-    required this.unityGameId,
-    required this.unityPlacementId,
-    required this.enableSdkVideo,
-    required this.unityTestMode,
+  const AdVipClaimResult({
+    required this.success,
+    required this.message,
   });
 }
 
+class AdVipConfig {
+  final bool enableRewardedSdk;
+  final String smartlinkUrl;
+  final String unityGameIdAndroid;
+  final String unityGameIdIos;
+  final String unityRewardedPlacementId;
+  final bool unityTestMode;
+
+  const AdVipConfig({
+    required this.enableRewardedSdk,
+    required this.smartlinkUrl,
+    required this.unityGameIdAndroid,
+    required this.unityGameIdIos,
+    required this.unityRewardedPlacementId,
+    required this.unityTestMode,
+  });
+
+  factory AdVipConfig.fromMap(Map<String, dynamic>? data) {
+    final map = data ?? const <String, dynamic>{};
+    return AdVipConfig(
+      enableRewardedSdk: map['enableRewardedSdk'] == true,
+      smartlinkUrl: (map['smartlinkUrl'] ?? '').toString().trim(),
+      unityGameIdAndroid: (map['unityGameIdAndroid'] ?? '').toString().trim(),
+      unityGameIdIos: (map['unityGameIdIos'] ?? '').toString().trim(),
+      unityRewardedPlacementId:
+          (map['unityRewardedPlacementId'] ?? 'Rewarded_Android')
+              .toString()
+              .trim(),
+      unityTestMode: map['unityTestMode'] == true,
+    );
+  }
+}
+
 class AdVipService {
+  static const int maxDailyWatchCount = 30;
   static const int step1TargetCount = 15;
   static const int step2TargetCount = 30;
-  static const int maxDailyWatchCount = step2TargetCount;
-  static const int rewardHoursPerStep = 3;
+  static const int rewardHoursPerStep = 1;
 
-  static const String _keyWatchCountPrefix = 'ad_vip_today_watch_count_';
-  static const String _keyWatchDatePrefix = 'ad_vip_today_watch_date_';
-  static const String _keyClaimedStep1DatePrefix = 'ad_vip_claimed_step1_date_';
-  static const String _keyClaimedStep2DatePrefix = 'ad_vip_claimed_step2_date_';
-
-  static const String _fallbackSmartlinkUrl = '';
-  static const String _defaultUnityGameId = '800523539';
-  static const String _defaultUnityPlacementId = 'BP_Rewarded_Android';
+  static const String _prefDateKey = 'ad_vip_watch_date_v1';
+  static const String _prefCountKey = 'ad_vip_watch_count_v1';
 
   static final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   static final FirebaseAuth _auth = FirebaseAuth.instance;
 
-  static bool _isUnityInitialized = false;
+  static bool _unityInitialized = false;
   static String? _initializedGameId;
-  static Future<void>? _initFuture;
 
-  static String _userScopeKey() {
-    final String? uid = _auth.currentUser?.uid;
-    return (uid != null && uid.isNotEmpty) ? uid : 'guest';
-  }
-
-  static String _formatDateKey(DateTime date) {
-    final String y = date.year.toString().padLeft(4, '0');
-    final String m = date.month.toString().padLeft(2, '0');
-    final String d = date.day.toString().padLeft(2, '0');
+  static String _formatLocalDateKey(DateTime dt) {
+    final local = dt.toLocal();
+    final y = local.year.toString().padLeft(4, '0');
+    final m = local.month.toString().padLeft(2, '0');
+    final d = local.day.toString().padLeft(2, '0');
     return '$y-$m-$d';
   }
 
-  /// ดึงการตั้งค่าโฆษณาจาก Firestore (app_config/ad_vip_config)
-  static Future<AdVipRemoteConfig> getRemoteConfig() async {
-    String smartlinkUrl = _fallbackSmartlinkUrl;
-    String unityGameId = _defaultUnityGameId;
-    String unityPlacementId = _defaultUnityPlacementId;
-    bool enableSdkVideo = true;
-    bool unityTestMode = false;
+  static Future<SharedPreferences> _getPrefs() async {
+    return SharedPreferences.getInstance();
+  }
+
+  static Future<int> getTodayWatchCount() async {
+    final prefs = await _getPrefs();
+    final todayKey = _formatLocalDateKey(DateTime.now());
+    final savedDate = prefs.getString(_prefDateKey);
+
+    if (savedDate != todayKey) {
+      await prefs.setString(_prefDateKey, todayKey);
+      await prefs.setInt(_prefCountKey, 0);
+      return 0;
+    }
+
+    final count = prefs.getInt(_prefCountKey) ?? 0;
+    return count < 0 ? 0 : count;
+  }
+
+  static Future<int> incrementTodayWatchCount() async {
+    final prefs = await _getPrefs();
+    final todayKey = _formatLocalDateKey(DateTime.now());
+    final savedDate = prefs.getString(_prefDateKey);
+
+    int current = 0;
+    if (savedDate == todayKey) {
+      current = prefs.getInt(_prefCountKey) ?? 0;
+    }
+
+    if (current >= maxDailyWatchCount) {
+      await prefs.setString(_prefDateKey, todayKey);
+      await prefs.setInt(_prefCountKey, maxDailyWatchCount);
+      return maxDailyWatchCount;
+    }
+
+    final next = (current + 1).clamp(0, maxDailyWatchCount);
+    await prefs.setString(_prefDateKey, todayKey);
+    await prefs.setInt(_prefCountKey, next);
+    return next;
+  }
+
+  static Future<AdVipConfig> getRemoteConfig() async {
+    try {
+      final snap =
+          await _firestore.collection('app_config').doc('ad_vip_config').get();
+      if (!snap.exists) {
+        return AdVipConfig.fromMap(null);
+      }
+      return AdVipConfig.fromMap(snap.data());
+    } catch (e) {
+      debugPrint('AdVipService.getRemoteConfig error: $e');
+      return AdVipConfig.fromMap(null);
+    }
+  }
+
+  static Future<AdVipClaimStatus> getTodayClaimStatus() async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      return const AdVipClaimStatus(step1Claimed: false, step2Claimed: false);
+    }
 
     try {
-      final DocumentSnapshot doc =
-          await _firestore.collection('app_config').doc('ad_vip_config').get();
-      final dynamic rawData = doc.data();
-      if (doc.exists && rawData is Map) {
-        final String remoteSmartlink =
-            (rawData['smartlink_url'] as String? ?? '').trim();
-        if (remoteSmartlink.isNotEmpty) {
-          smartlinkUrl = remoteSmartlink;
-        }
-
-        final String remoteGameId =
-            (rawData['unity_game_id'] as String? ?? '').trim();
-        if (remoteGameId.isNotEmpty) {
-          unityGameId = remoteGameId;
-        }
-
-        final String remotePlacementId =
-            (rawData['unity_placement_id'] as String? ?? '').trim();
-        if (remotePlacementId.isNotEmpty) {
-          unityPlacementId = remotePlacementId;
-        }
-
-        if (rawData['enable_sdk_video'] is bool) {
-          enableSdkVideo = rawData['enable_sdk_video'] as bool;
-        }
-
-        if (rawData['unity_test_mode'] is bool) {
-          unityTestMode = rawData['unity_test_mode'] as bool;
-        }
+      final snap = await _firestore.collection('users').doc(user.uid).get();
+      final data = snap.data();
+      if (data == null) {
+        return const AdVipClaimStatus(step1Claimed: false, step2Claimed: false);
       }
+
+      final todayKey = _formatLocalDateKey(DateTime.now());
+      final claimDate = (data['adVipClaimDate'] ?? '').toString();
+      if (claimDate != todayKey) {
+        return const AdVipClaimStatus(step1Claimed: false, step2Claimed: false);
+      }
+
+      return AdVipClaimStatus(
+        step1Claimed: data['adVipStep1Claimed'] == true,
+        step2Claimed: data['adVipStep2Claimed'] == true,
+      );
     } catch (e) {
-      debugPrint('AdVip getRemoteConfig error: $e');
+      debugPrint('AdVipService.getTodayClaimStatus error: $e');
+      return const AdVipClaimStatus(step1Claimed: false, step2Claimed: false);
     }
-
-    return AdVipRemoteConfig(
-      smartlinkUrl: smartlinkUrl,
-      unityGameId: unityGameId,
-      unityPlacementId: unityPlacementId,
-      enableSdkVideo: enableSdkVideo,
-      unityTestMode: unityTestMode,
-    );
   }
 
-  /// ดึง Smartlink URL จาก Firestore (app_config/ad_vip_config -> smartlink_url)
-  static Future<String> getSmartlinkUrl() async {
-    final AdVipRemoteConfig config = await getRemoteConfig();
-    return config.smartlinkUrl;
+  static String? _resolveUnityGameId(AdVipConfig config) {
+    if (kIsWeb) return null;
+    switch (defaultTargetPlatform) {
+      case TargetPlatform.android:
+        return config.unityGameIdAndroid.isNotEmpty
+            ? config.unityGameIdAndroid
+            : null;
+      case TargetPlatform.iOS:
+        return config.unityGameIdIos.isNotEmpty ? config.unityGameIdIos : null;
+      default:
+        return null;
+    }
   }
 
-  /// เตรียมความพร้อม Unity Ads SDK
-  static Future<bool> ensureUnityInitialized({
-    required String gameId,
-    required bool testMode,
-  }) async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
-      return false;
-    }
-    if (gameId.trim().isEmpty) return false;
+  static Future<bool> _ensureUnityInitialized(AdVipConfig config) async {
+    final gameId = _resolveUnityGameId(config);
+    if (gameId == null) return false;
 
-    if (_isUnityInitialized && _initializedGameId == gameId) {
+    if (_unityInitialized && _initializedGameId == gameId) {
       return true;
     }
 
-    if (_initFuture != null) {
-      await _initFuture;
-      return _isUnityInitialized && _initializedGameId == gameId;
-    }
-
-    final Completer<void> completer = Completer<void>();
-    _initFuture = completer.future;
-
+    final completer = Completer<bool>();
     try {
-      await UnityAds.init(
+      UnityAds.init(
         gameId: gameId,
-        testMode: testMode,
+        testMode: config.unityTestMode,
         onComplete: () {
-          _isUnityInitialized = true;
+          _unityInitialized = true;
           _initializedGameId = gameId;
-          debugPrint(
-              'UnityAds init complete (gameId=$gameId, testMode=$testMode)');
-          if (!completer.isCompleted) completer.complete();
+          if (!completer.isCompleted) completer.complete(true);
         },
         onFailed: (error, message) {
-          _isUnityInitialized = false;
-          debugPrint('UnityAds init failed: $error - $message');
-          if (!completer.isCompleted) completer.complete();
+          debugPrint('UnityAds.init failed: $error - $message');
+          if (!completer.isCompleted) completer.complete(false);
         },
       );
     } catch (e) {
-      _isUnityInitialized = false;
-      debugPrint('UnityAds init exception: $e');
-      if (!completer.isCompleted) completer.complete();
+      debugPrint('UnityAds.init exception: $e');
+      if (!completer.isCompleted) completer.complete(false);
     }
 
-    await completer.future.timeout(
+    return completer.future.timeout(
       const Duration(seconds: 8),
-      onTimeout: () {
-        debugPrint('UnityAds init timeout');
-      },
+      onTimeout: () => _unityInitialized && _initializedGameId == gameId,
     );
-    _initFuture = null;
-
-    return _isUnityInitialized && _initializedGameId == gameId;
   }
 
-  /// โหลดและเล่น Rewarded Video แบบเต็มจอทับหน้าปัจจุบัน
-  /// คืนค่า true เมื่อผู้ใช้ดูจบจริง, คืนค่า false หากโหลดไม่ขึ้นหรือปิดก่อนจบ
-  static Future<bool> _showUnityRewardedOverlay({
-    required String gameId,
-    required String placementId,
-    required bool testMode,
-  }) async {
-    final bool initialized = await ensureUnityInitialized(
-      gameId: gameId,
-      testMode: testMode,
-    );
+  static Future<bool> _showUnityRewardedAd(AdVipConfig config) async {
+    final initialized = await _ensureUnityInitialized(config);
     if (!initialized) return false;
 
-    final Completer<bool> resultCompleter = Completer<bool>();
-    bool rewardEarned = false;
+    final placementId = config.unityRewardedPlacementId.isNotEmpty
+        ? config.unityRewardedPlacementId
+        : 'Rewarded_Android';
 
-    void finishOnce(bool value) {
-      if (!resultCompleter.isCompleted) {
-        resultCompleter.complete(value);
-      }
-    }
-
+    final loadCompleter = Completer<bool>();
     try {
-      await UnityAds.load(
+      UnityAds.load(
         placementId: placementId,
-        onComplete: (loadedPlacementId) {
-          debugPrint('UnityAds load complete: $loadedPlacementId');
-          UnityAds.showVideoAd(
-            placementId: loadedPlacementId,
-            onComplete: (completedPlacementId) {
-              rewardEarned = true;
-              finishOnce(true);
-            },
-            onSkipped: (skippedPlacementId) {
-              finishOnce(false);
-            },
-            onFailed: (failedPlacementId, error, message) {
-              debugPrint(
-                'UnityAds showVideoAd failed: $failedPlacementId | $error - $message',
-              );
-              finishOnce(false);
-            },
-            onStart: (startedPlacementId) {},
-            onClick: (clickedPlacementId) {},
-          );
+        onComplete: (_) {
+          if (!loadCompleter.isCompleted) loadCompleter.complete(true);
         },
-        onFailed: (failedPlacementId, error, message) {
-          debugPrint(
-            'UnityAds load failed: $failedPlacementId | $error - $message',
-          );
-          finishOnce(false);
+        onFailed: (placement, error, message) {
+          debugPrint('UnityAds.load failed ($placement): $error - $message');
+          if (!loadCompleter.isCompleted) loadCompleter.complete(false);
         },
       );
     } catch (e) {
-      debugPrint('UnityAds load/showVideoAd exception: $e');
-      finishOnce(false);
+      debugPrint('UnityAds.load exception: $e');
+      return false;
     }
 
-    return resultCompleter.future.timeout(
-      const Duration(seconds: 75),
-      onTimeout: () => rewardEarned,
+    final loaded = await loadCompleter.future.timeout(
+      const Duration(seconds: 8),
+      onTimeout: () => false,
+    );
+    if (!loaded) return false;
+
+    final showCompleter = Completer<bool>();
+    try {
+      UnityAds.showVideoAd(
+        placementId: placementId,
+        onComplete: (_) {
+          if (!showCompleter.isCompleted) showCompleter.complete(true);
+        },
+        onFailed: (placement, error, message) {
+          debugPrint('UnityAds.show failed ($placement): $error - $message');
+          if (!showCompleter.isCompleted) showCompleter.complete(false);
+        },
+        onStart: (_) {},
+        onClick: (_) {},
+        onSkipped: (_) {
+          if (!showCompleter.isCompleted) showCompleter.complete(false);
+        },
+      );
+    } catch (e) {
+      debugPrint('UnityAds.showVideoAd exception: $e');
+      return false;
+    }
+
+    return showCompleter.future.timeout(
+      const Duration(seconds: 90),
+      onTimeout: () => false,
     );
   }
 
-  /// เปิด Smartlink ของ Adsterra
-  static Future<bool> launchAdSmartlink() async {
-    final String rawUrl = await getSmartlinkUrl();
-    final Uri? uri = Uri.tryParse(rawUrl);
-    if (uri == null || !uri.hasScheme) return false;
+  static Future<bool> _launchSmartlink(String urlString) async {
+    if (urlString.isEmpty) return false;
+    final uri = Uri.tryParse(urlString);
+    if (uri == null) return false;
 
-    return launchUrl(
-      uri,
-      mode: LaunchMode.externalApplication,
-    );
+    try {
+      final launched = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (launched) return true;
+      return await launchUrl(uri, mode: LaunchMode.platformDefault);
+    } catch (e) {
+      debugPrint('Launch smartlink error: $e');
+      return false;
+    }
   }
 
-  /// โฟลว์หลักสำหรับปุ่มดูโฆษณา:
-  /// 1) เช็กโควตาและสถานะ step2Claimed (จากหน่วยความจำของหน้าจอ ไม่ยิงอ่าน Firestore ซ้ำ)
-  /// 2) เล่น Unity Rewarded Video ก่อน -> หากดูจบจะบวกยอด +1 ทันที
-  /// 3) หากวิดีโอไม่โหลดหรือปิดระบบ SDK ไว้ -> เปิด Smartlink โดยยังไม่บวกยอด (ให้ UI นับถอยหลัง 10 วิแล้วบวก +1 ครั้งเดียว)
   static Future<AdVipWatchResult> watchAdWithFallback({
     bool isStep2Claimed = false,
   }) async {
-    final int currentCount = await getTodayWatchCount();
-    if (currentCount >= maxDailyWatchCount) {
-      return AdVipWatchResult(
-        watched: false,
-        usedFallbackSmartlink: false,
-        watchCount: currentCount,
-        message:
-            'ครบโควตาดูโฆษณาวันนี้แล้ว ($maxDailyWatchCount/$maxDailyWatchCount ครั้ง)',
-      );
-    }
-
+    final currentCount = await getTodayWatchCount();
     if (isStep2Claimed) {
       return AdVipWatchResult(
         watched: false,
@@ -302,138 +320,61 @@ class AdVipService {
       );
     }
 
-    final AdVipRemoteConfig config = await getRemoteConfig();
-
-    if (config.enableSdkVideo) {
-      final bool completedVideo = await _showUnityRewardedOverlay(
-        gameId: config.unityGameId,
-        placementId: config.unityPlacementId,
-        testMode: config.unityTestMode,
+    if (currentCount >= maxDailyWatchCount) {
+      return AdVipWatchResult(
+        watched: false,
+        usedFallbackSmartlink: false,
+        watchCount: currentCount,
+        message:
+            'วันนี้ดูครบ $maxDailyWatchCount/$maxDailyWatchCount ครั้งแล้วครับ',
       );
+    }
 
-      if (completedVideo) {
-        final int updatedCount = await incrementTodayWatchCount();
+    final config = await getRemoteConfig();
+
+    if (config.enableRewardedSdk) {
+      final sdkWatched = await _showUnityRewardedAd(config);
+      if (sdkWatched) {
+        final nextCount = await incrementTodayWatchCount();
         return AdVipWatchResult(
           watched: true,
           usedFallbackSmartlink: false,
-          watchCount: updatedCount,
-          message:
-              'ดูวิดีโอจบแล้ว! สะสมเพิ่มเป็น $updatedCount/$maxDailyWatchCount ครั้ง',
+          watchCount: nextCount,
+          message: 'ดูโฆษณาสำเร็จ ($nextCount/$maxDailyWatchCount ครั้ง)',
         );
       }
     }
 
-    // Fallback ไปใช้ Smartlink ของ Adsterra เมื่อวิดีโอ SDK ไม่พร้อมหรือถูกปิดอยู่
-    // หมายเหตุ: ยังไม่บวกยอดตรงนี้ เพื่อให้ ProfileScreen นับถอยหลัง 10 วิแล้วบวก +1 ครั้งเดียว
-    final bool launchedSmartlink = await launchAdSmartlink();
-    if (launchedSmartlink) {
+    final openedSmartlink = await _launchSmartlink(config.smartlinkUrl);
+    if (openedSmartlink) {
       return AdVipWatchResult(
         watched: true,
         usedFallbackSmartlink: true,
         watchCount: currentCount,
-        message: 'เปิดโฆษณาสำรองแล้ว กรุณารอ 10 วินาทีเพื่อรับยอดสะสม',
+        message:
+            'เปิดโฆษณาสำรองแล้ว ระบบจะนับยอดเพิ่มให้อัตโนมัติหลังครบ 10 วินาที',
       );
     }
 
     return AdVipWatchResult(
       watched: false,
-      usedFallbackSmartlink: true,
+      usedFallbackSmartlink: false,
       watchCount: currentCount,
-      message: 'ไม่สามารถโหลดโฆษณาได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง',
+      message: config.smartlinkUrl.isEmpty && !config.enableRewardedSdk
+          ? 'ยังไม่ได้ตั้งค่าโฆษณาในระบบหลังบ้านครับ'
+          : 'ไม่สามารถเปิดโฆษณาได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง',
     );
   }
 
-  /// อ่านยอดดูโฆษณาของวันนี้ (สูงสุด 30 ครั้ง, รีเซ็ตเมื่อขึ้นวันใหม่)
-  static Future<int> getTodayWatchCount() async {
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    final String scope = _userScopeKey();
-    final String countKey = '$_keyWatchCountPrefix$scope';
-    final String dateKey = '$_keyWatchDatePrefix$scope';
-
-    final String todayKey = _formatDateKey(DateTime.now());
-    final String? savedDate = prefs.getString(dateKey);
-
-    if (savedDate != todayKey) {
-      await prefs.setString(dateKey, todayKey);
-      await prefs.setInt(countKey, 0);
-      return 0;
-    }
-
-    final int count = prefs.getInt(countKey) ?? 0;
-    return count.clamp(0, maxDailyWatchCount);
-  }
-
-  /// บวกยอดดูโฆษณาเพิ่ม 1 ครั้ง (สูงสุด 30 ครั้ง/วัน)
-  static Future<int> incrementTodayWatchCount() async {
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    final String scope = _userScopeKey();
-    final String countKey = '$_keyWatchCountPrefix$scope';
-    final String dateKey = '$_keyWatchDatePrefix$scope';
-
-    final String todayKey = _formatDateKey(DateTime.now());
-    final String? savedDate = prefs.getString(dateKey);
-
-    int current = 0;
-    if (savedDate == todayKey) {
-      current = prefs.getInt(countKey) ?? 0;
-    }
-
-    if (current >= maxDailyWatchCount) {
-      await prefs.setString(dateKey, todayKey);
-      await prefs.setInt(countKey, maxDailyWatchCount);
-      return maxDailyWatchCount;
-    }
-
-    final int nextCount = current + 1;
-    await prefs.setString(dateKey, todayKey);
-    await prefs.setInt(countKey, nextCount);
-    return nextCount;
-  }
-
-  /// ตรวจสถานะการแลกขั้นที่ 1 (15/15) และขั้นที่ 2 (30/30) ของวันนี้
-  static Future<({bool step1Claimed, bool step2Claimed})>
-      getTodayClaimStatus() async {
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    final String scope = _userScopeKey();
-    final String step1Key = '$_keyClaimedStep1DatePrefix$scope';
-    final String step2Key = '$_keyClaimedStep2DatePrefix$scope';
-    final String todayKey = _formatDateKey(DateTime.now());
-
-    bool step1 = prefs.getString(step1Key) == todayKey;
-    bool step2 = prefs.getString(step2Key) == todayKey;
-
-    final User? user = _auth.currentUser;
-    if (user != null) {
-      try {
-        final DocumentSnapshot doc =
-            await _firestore.collection('users').doc(user.uid).get();
-        final dynamic raw = doc.data();
-        if (doc.exists && raw is Map) {
-          if (raw['lastAdStep1Date'] == todayKey) {
-            step1 = true;
-            await prefs.setString(step1Key, todayKey);
-          }
-          if (raw['lastAdStep2Date'] == todayKey) {
-            step2 = true;
-            await prefs.setString(step2Key, todayKey);
-          }
-        }
-      } catch (_) {}
-    }
-
-    return (step1Claimed: step1, step2Claimed: step2);
-  }
-
-  /// แลก VIP +3 ชม. ตามขั้น (step: 1 = 15 ครั้ง, step: 2 = 30 ครั้ง)
   static Future<AdVipClaimResult> claimVipStep({required int step}) async {
     if (step != 1 && step != 2) {
       return const AdVipClaimResult(
         success: false,
-        message: 'ลำดับขั้นการแลกสิทธิ์ไม่ถูกต้อง',
+        message: 'รอบการแลกสิทธิ์ไม่ถูกต้อง',
       );
     }
 
-    final User? user = _auth.currentUser;
+    final user = _auth.currentUser;
     if (user == null) {
       return const AdVipClaimResult(
         success: false,
@@ -441,92 +382,98 @@ class AdVipService {
       );
     }
 
-    final String scope = user.uid;
-    final int requiredCount = step == 1 ? step1TargetCount : step2TargetCount;
-    final String dateField = step == 1 ? 'lastAdStep1Date' : 'lastAdStep2Date';
-    final String prefKey = step == 1
-        ? '$_keyClaimedStep1DatePrefix$scope'
-        : '$_keyClaimedStep2DatePrefix$scope';
-
-    final int watchCount = await getTodayWatchCount();
+    final requiredCount = step == 1 ? step1TargetCount : step2TargetCount;
+    final watchCount = await getTodayWatchCount();
     if (watchCount < requiredCount) {
       return AdVipClaimResult(
         success: false,
         message:
-            'ต้องดูโฆษณาให้ครบ $requiredCount ครั้งก่อนครับ (ปัจจุบันดูแล้ว $watchCount/$requiredCount ครั้ง)',
+            'ต้องดูโฆษณาให้ครบ $requiredCount ครั้งก่อนจึงจะแลกรอบที่ $step ได้',
       );
     }
 
-    final String todayKey = _formatDateKey(DateTime.now());
-    final DocumentReference userRef =
-        _firestore.collection('users').doc(user.uid);
+    final todayKey = _formatLocalDateKey(DateTime.now());
+    final nowLocal = DateTime.now();
+    final userRef = _firestore.collection('users').doc(user.uid);
 
     try {
-      final DateTime newExpireDate =
-          await _firestore.runTransaction((tx) async {
-        final DocumentSnapshot snapshot = await tx.get(userRef);
-        final Map<String, dynamic> data =
-            snapshot.data() is Map<String, dynamic>
-                ? snapshot.data() as Map<String, dynamic>
-                : <String, dynamic>{};
+      return await _firestore.runTransaction<AdVipClaimResult>((tx) async {
+        final snap = await tx.get(userRef);
+        final data = snap.data() ?? const <String, dynamic>{};
 
-        if (data[dateField] == todayKey) {
-          throw StateError('ALREADY_CLAIMED_STEP');
+        final savedDate = (data['adVipClaimDate'] ?? '').toString();
+        final bool sameDay = savedDate == todayKey;
+        final bool step1Done = sameDay && (data['adVipStep1Claimed'] == true);
+        final bool step2Done = sameDay && (data['adVipStep2Claimed'] == true);
+
+        if (step == 1 && step1Done) {
+          return const AdVipClaimResult(
+            success: false,
+            message: 'วันนี้คุณแลกรอบที่ 1 (15 ครั้ง) ไปแล้วครับ',
+          );
         }
 
-        final DateTime now = DateTime.now();
+        if (step == 2 && step2Done) {
+          return const AdVipClaimResult(
+            success: false,
+            message: 'วันนี้คุณแลกรอบที่ 2 (30 ครั้ง) ไปแล้วครับ',
+          );
+        }
+
+        if (step == 2 && !step1Done) {
+          return const AdVipClaimResult(
+            success: false,
+            message: 'กรุณาแลกรอบที่ 1 (15 ครั้ง) ก่อนครับ',
+          );
+        }
+
+        DateTime baseTime = nowLocal;
         final dynamic rawExpiry = data['vipExpireDate'];
-        final DateTime? currentExpiry =
-            rawExpiry is Timestamp ? rawExpiry.toDate() : null;
+        if (rawExpiry is Timestamp) {
+          final existingExpiry = rawExpiry.toDate();
+          if (existingExpiry.isAfter(nowLocal)) {
+            baseTime = existingExpiry;
+          }
+        } else if (rawExpiry is DateTime) {
+          if (rawExpiry.isAfter(nowLocal)) {
+            baseTime = rawExpiry;
+          }
+        } else if (rawExpiry is String && rawExpiry.isNotEmpty) {
+          final parsed = DateTime.tryParse(rawExpiry);
+          if (parsed != null && parsed.isAfter(nowLocal)) {
+            baseTime = parsed;
+          }
+        }
 
-        final DateTime baseTime =
-            (currentExpiry != null && currentExpiry.isAfter(now))
-                ? currentExpiry
-                : now;
-
-        final DateTime updatedExpiry =
+        final newExpiry =
             baseTime.add(const Duration(hours: rewardHoursPerStep));
 
-        tx.set(
-          userRef,
-          {
-            'isVip': true,
-            'vipExpireDate': Timestamp.fromDate(updatedExpiry),
-            dateField: todayKey,
-            'lastAdClaimAt': FieldValue.serverTimestamp(),
-            'updatedAt': FieldValue.serverTimestamp(),
-          },
-          SetOptions(merge: true),
-        );
+        final updatePayload = <String, dynamic>{
+          'isVip': true,
+          'vipExpireDate': Timestamp.fromDate(newExpiry),
+          'adVipClaimDate': todayKey,
+          'adVipStep1Claimed': step == 1 ? true : step1Done,
+          'adVipStep2Claimed': step == 2 ? true : step2Done,
+          'updatedAt': FieldValue.serverTimestamp(),
+        };
 
-        return updatedExpiry;
-      });
+        if (snap.exists) {
+          tx.update(userRef, updatePayload);
+        } else {
+          tx.set(userRef, updatePayload, SetOptions(merge: true));
+        }
 
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-      await prefs.setString(prefKey, todayKey);
-
-      return AdVipClaimResult(
-        success: true,
-        message:
-            'แลกสิทธิ์ VIP ขั้นที่ $step (+$rewardHoursPerStep ชม.) สำเร็จแล้ว!',
-        newExpireDate: newExpireDate,
-      );
-    } on StateError catch (e) {
-      if (e.message == 'ALREADY_CLAIMED_STEP') {
         return AdVipClaimResult(
-          success: false,
+          success: true,
           message:
-              'ขั้นที่ $step ของวันนี้ถูกแลกไปแล้ว รีเซ็ตหลังเที่ยงคืนครับ',
+              'แลก VIP รอบที่ $step สำเร็จ! ได้รับเพิ่ม +$rewardHoursPerStep ชม.',
         );
-      }
+      });
+    } catch (e) {
+      debugPrint('AdVipService.claimVipStep error: $e');
       return const AdVipClaimResult(
         success: false,
-        message: 'ไม่สามารถแลกสิทธิ์ได้ในขณะนี้',
-      );
-    } catch (_) {
-      return const AdVipClaimResult(
-        success: false,
-        message: 'เกิดข้อผิดพลาดในการเชื่อมต่อระบบ',
+        message: 'เกิดข้อผิดพลาดในการแลกสิทธิ์ VIP กรุณาลองใหม่',
       );
     }
   }
