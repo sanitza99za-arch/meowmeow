@@ -275,9 +275,12 @@ class AdVipService {
   }
 
   /// โฟลว์หลักสำหรับปุ่มดูโฆษณา:
-  /// 1) เล่น Unity Rewarded Video ก่อน -> หากดูจบจะบวกยอด +1 ทันที
-  /// 2) หากวิดีโอไม่โหลดหรือปิดระบบ SDK ไว้ -> เปิด Smartlink โดยยังไม่บวกยอด (ให้ UI นับถอยหลัง 10 วิแล้วบวก +1 ครั้งเดียว)
-  static Future<AdVipWatchResult> watchAdWithFallback() async {
+  /// 1) เช็กโควตาและสถานะ step2Claimed (จากหน่วยความจำของหน้าจอ ไม่ยิงอ่าน Firestore ซ้ำ)
+  /// 2) เล่น Unity Rewarded Video ก่อน -> หากดูจบจะบวกยอด +1 ทันที
+  /// 3) หากวิดีโอไม่โหลดหรือปิดระบบ SDK ไว้ -> เปิด Smartlink โดยยังไม่บวกยอด (ให้ UI นับถอยหลัง 10 วิแล้วบวก +1 ครั้งเดียว)
+  static Future<AdVipWatchResult> watchAdWithFallback({
+    bool isStep2Claimed = false,
+  }) async {
     final int currentCount = await getTodayWatchCount();
     if (currentCount >= maxDailyWatchCount) {
       return AdVipWatchResult(
@@ -286,6 +289,16 @@ class AdVipService {
         watchCount: currentCount,
         message:
             'ครบโควตาดูโฆษณาวันนี้แล้ว ($maxDailyWatchCount/$maxDailyWatchCount ครั้ง)',
+      );
+    }
+
+    if (isStep2Claimed) {
+      return AdVipWatchResult(
+        watched: false,
+        usedFallbackSmartlink: false,
+        watchCount: currentCount,
+        message:
+            'วันนี้แลกสิทธิ์ VIP ครบทั้ง 2 รอบแล้ว รีเซ็ตหลังเที่ยงคืนครับ',
       );
     }
 
