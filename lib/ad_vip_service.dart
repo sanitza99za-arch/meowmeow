@@ -62,7 +62,7 @@ class AdVipService {
   static const String _keyClaimedStep2DatePrefix = 'ad_vip_claimed_step2_date_';
 
   static const String _fallbackSmartlinkUrl = '';
-  static const String _defaultUnityGameId = '80052359';
+  static const String _defaultUnityGameId = '800523539';
   static const String _defaultUnityPlacementId = 'BP_Rewarded_Android';
 
   static final FirebaseFirestore _firestore = FirebaseFirestore.instance;
@@ -123,7 +123,9 @@ class AdVipService {
           unityTestMode = rawData['unity_test_mode'] as bool;
         }
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('AdVip getRemoteConfig error: $e');
+    }
 
     return AdVipRemoteConfig(
       smartlinkUrl: smartlinkUrl,
@@ -169,21 +171,27 @@ class AdVipService {
         onComplete: () {
           _isUnityInitialized = true;
           _initializedGameId = gameId;
+          debugPrint(
+              'UnityAds init complete (gameId=$gameId, testMode=$testMode)');
           if (!completer.isCompleted) completer.complete();
         },
         onFailed: (error, message) {
           _isUnityInitialized = false;
+          debugPrint('UnityAds init failed: $error - $message');
           if (!completer.isCompleted) completer.complete();
         },
       );
-    } catch (_) {
+    } catch (e) {
       _isUnityInitialized = false;
+      debugPrint('UnityAds init exception: $e');
       if (!completer.isCompleted) completer.complete();
     }
 
     await completer.future.timeout(
       const Duration(seconds: 8),
-      onTimeout: () {},
+      onTimeout: () {
+        debugPrint('UnityAds init timeout');
+      },
     );
     _initFuture = null;
 
@@ -216,6 +224,7 @@ class AdVipService {
       await UnityAds.load(
         placementId: placementId,
         onComplete: (loadedPlacementId) {
+          debugPrint('UnityAds load complete: $loadedPlacementId');
           UnityAds.showVideoAd(
             placementId: loadedPlacementId,
             onComplete: (completedPlacementId) {
@@ -226,6 +235,9 @@ class AdVipService {
               finishOnce(false);
             },
             onFailed: (failedPlacementId, error, message) {
+              debugPrint(
+                'UnityAds showVideoAd failed: $failedPlacementId | $error - $message',
+              );
               finishOnce(false);
             },
             onStart: (startedPlacementId) {},
@@ -233,10 +245,14 @@ class AdVipService {
           );
         },
         onFailed: (failedPlacementId, error, message) {
+          debugPrint(
+            'UnityAds load failed: $failedPlacementId | $error - $message',
+          );
           finishOnce(false);
         },
       );
-    } catch (_) {
+    } catch (e) {
+      debugPrint('UnityAds load/showVideoAd exception: $e');
       finishOnce(false);
     }
 
