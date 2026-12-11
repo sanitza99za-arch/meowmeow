@@ -232,6 +232,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     if (_isAdActionLoading || _remainingAdSeconds > 0) return;
 
+    if (_claimedStep2Today) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'วันนี้แลกสิทธิ์ VIP ครบทั้ง 2 รอบแล้ว รีเซ็ตหลังเที่ยงคืนครับ'),
+        ),
+      );
+      return;
+    }
+
     setState(() {
       _isAdActionLoading = true;
     });
@@ -253,7 +263,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
         return;
       }
 
-      final AdVipWatchResult result = await AdVipService.watchAdWithFallback();
+      final AdVipWatchResult result = await AdVipService.watchAdWithFallback(
+        isStep2Claimed: _claimedStep2Today,
+      );
       if (!mounted) return;
 
       if (!result.watched) {
@@ -453,13 +465,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final bool isDailyLimitReached =
         _todayAdWatchCount >= AdVipService.maxDailyWatchCount;
     final bool isCountingDown = _remainingAdSeconds > 0;
-    final bool disableWatchButton =
-        _isAdActionLoading || isCountingDown || isDailyLimitReached;
+    final bool disableWatchButton = _isAdActionLoading ||
+        isCountingDown ||
+        isDailyLimitReached ||
+        _claimedStep2Today;
 
     final int step1Progress =
         _todayAdWatchCount.clamp(0, AdVipService.step1TargetCount);
     final int step2Progress =
         _todayAdWatchCount.clamp(0, AdVipService.step2TargetCount);
+
+    final String watchButtonLabel = _claimedStep2Today
+        ? 'แลกครบแล้ว'
+        : (isDailyLimitReached ? 'ครบ 30/30' : 'ดูโฆษณา');
 
     return Container(
       width: double.infinity,
@@ -473,13 +491,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'ดูโฆษณาสะสม VIP ($_todayAdWatchCount/${AdVipService.maxDailyWatchCount})',
+                      'ดูโฆษณาสะสม / แลก VIP ($_todayAdWatchCount/${AdVipService.maxDailyWatchCount})',
                       style: TextStyle(
                         color: textColor,
                         fontWeight: FontWeight.bold,
@@ -488,10 +507,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'แลกได้สูงสุด 2 รอบ/วัน (รอบละ +${AdVipService.rewardHoursPerStep} ชม.) • รีเซ็ตเที่ยงคืน',
+                      'แลกได้ 2 รอบต่อวัน ( 15 และ 30 ครั้ง รอบละ +${AdVipService.rewardHoursPerStep} ชม.)\n• รีเซ็ตเที่ยงคืน 00.00',
                       style: TextStyle(
                         color: textColor.withValues(alpha: 0.7),
-                        fontSize: 11,
+                        fontSize: 10.5,
+                        height: 1.35,
                       ),
                     ),
                   ],
@@ -504,7 +524,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       disableWatchButton ? Colors.grey : Colors.amber,
                   foregroundColor: Colors.black,
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                 ),
                 onPressed: disableWatchButton ? null : _handleWatchAd,
                 child: isCountingDown
@@ -520,7 +540,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : Text(
-                            isDailyLimitReached ? 'ครบ 30/30' : 'ดูโฆษณา',
+                            watchButtonLabel,
                             style: const TextStyle(
                                 fontWeight: FontWeight.bold, fontSize: 12),
                           ),
@@ -692,10 +712,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   SizedBox(
                     width: double.infinity,
                     height: 40,
-                    child: OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        side: const BorderSide(color: Colors.amber),
-                        foregroundColor: Colors.amber,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.amber[700],
+                        foregroundColor: Colors.black,
                         shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(10)),
                       ),
@@ -721,35 +741,47 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                   const SizedBox(height: 8),
                   if (_username != null)
-                    TextButton(
-                      style: TextButton.styleFrom(
-                        padding: EdgeInsets.zero,
-                        minimumSize: const Size(50, 30),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    SizedBox(
+                      width: double.infinity,
+                      height: 38,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.redAccent,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10)),
+                        ),
+                        onPressed: () async {
+                          _adCountdownTimer?.cancel();
+                          await _auth.signOut();
+                          if (!mounted) return;
+                          setState(() {
+                            _username = null;
+                            _currentVip = false;
+                            _vipExpiryDate = null;
+                            _selectedAvatar = null;
+                            _todayAdWatchCount = 0;
+                            _remainingAdSeconds = 0;
+                            _isAdActionLoading = false;
+                            _claimedStep1Today = false;
+                            _claimedStep2Today = false;
+                          });
+                          widget.onVipChanged(false);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                  content: Text('ออกจากระบบเรียบร้อยแล้ว')));
+                        },
+                        child: const Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.logout, size: 17),
+                            SizedBox(width: 6),
+                            Text('ออกจากระบบ',
+                                style: TextStyle(
+                                    fontSize: 13, fontWeight: FontWeight.bold)),
+                          ],
+                        ),
                       ),
-                      onPressed: () async {
-                        _adCountdownTimer?.cancel();
-                        await _auth.signOut();
-                        if (!mounted) return;
-                        setState(() {
-                          _username = null;
-                          _currentVip = false;
-                          _vipExpiryDate = null;
-                          _selectedAvatar = null;
-                          _todayAdWatchCount = 0;
-                          _remainingAdSeconds = 0;
-                          _isAdActionLoading = false;
-                          _claimedStep1Today = false;
-                          _claimedStep2Today = false;
-                        });
-                        widget.onVipChanged(false);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                                content: Text('ออกจากระบบเรียบร้อยแล้ว')));
-                      },
-                      child: const Text('ออกจากระบบ',
-                          style:
-                              TextStyle(color: Colors.redAccent, fontSize: 13)),
                     ),
                   Divider(color: textColor.withValues(alpha: 0.3), height: 24),
                   ProfileMenuTile(
