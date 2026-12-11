@@ -565,8 +565,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           : () => _handleClaimStep(1),
                   child: Text(
                     _claimedStep1Today
-                        ? '15/15 แลกแล้ว (+3 ชม.)'
-                        : '15/15 แลก +3 ชม. ($step1Progress/15)',
+                        ? '15/15 แลกแล้ว (+${AdVipService.rewardHoursPerStep} ชม.)'
+                        : '15/15 แลก +${AdVipService.rewardHoursPerStep} ชม. ($step1Progress/15)',
                     style: const TextStyle(
                         fontWeight: FontWeight.bold, fontSize: 11),
                   ),
@@ -588,8 +588,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           : () => _handleClaimStep(2),
                   child: Text(
                     _claimedStep2Today
-                        ? '30/30 แลกแล้ว (+3 ชม.)'
-                        : '30/30 แลก +3 ชม. ($step2Progress/30)',
+                        ? '30/30 แลกแล้ว (+${AdVipService.rewardHoursPerStep} ชม.)'
+                        : '30/30 แลก +${AdVipService.rewardHoursPerStep} ชม. ($step2Progress/30)',
                     style: const TextStyle(
                         fontWeight: FontWeight.bold, fontSize: 11),
                   ),
