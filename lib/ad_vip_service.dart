@@ -60,16 +60,34 @@ class AdVipConfig {
 
   factory AdVipConfig.fromMap(Map<String, dynamic>? data) {
     final map = data ?? const <String, dynamic>{};
+
+    final bool sdkEnabled =
+        (map['enable_sdk_video'] ?? map['enableRewardedSdk']) == true;
+    final String smartlink =
+        (map['smartlink_url'] ?? map['smartlinkUrl'] ?? '').toString().trim();
+    final String androidGameId =
+        (map['unity_game_id'] ?? map['unityGameIdAndroid'] ?? '')
+            .toString()
+            .trim();
+    final String iosGameId =
+        (map['unity_game_id_ios'] ?? map['unityGameIdIos'] ?? '')
+            .toString()
+            .trim();
+    final String placementId = (map['unity_placement_id'] ??
+            map['unityRewardedPlacementId'] ??
+            'Rewarded_Android')
+        .toString()
+        .trim();
+    final bool testMode =
+        (map['unity_test_mode'] ?? map['unityTestMode']) == true;
+
     return AdVipConfig(
-      enableRewardedSdk: map['enableRewardedSdk'] == true,
-      smartlinkUrl: (map['smartlinkUrl'] ?? '').toString().trim(),
-      unityGameIdAndroid: (map['unityGameIdAndroid'] ?? '').toString().trim(),
-      unityGameIdIos: (map['unityGameIdIos'] ?? '').toString().trim(),
-      unityRewardedPlacementId:
-          (map['unityRewardedPlacementId'] ?? 'Rewarded_Android')
-              .toString()
-              .trim(),
-      unityTestMode: map['unityTestMode'] == true,
+      enableRewardedSdk: sdkEnabled,
+      smartlinkUrl: smartlink,
+      unityGameIdAndroid: androidGameId,
+      unityGameIdIos: iosGameId,
+      unityRewardedPlacementId: placementId,
+      unityTestMode: testMode,
     );
   }
 }
