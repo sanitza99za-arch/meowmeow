@@ -43,8 +43,8 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  static const int _sdkPostWatchCooldownSeconds = 6;
-  static const int _smartlinkCountdownSeconds = 10;
+  static const int _sdkPostWatchCooldownSeconds = 5;
+  static const int _smartlinkCountdownSeconds = 5;
 
   final FirebaseAuth _auth = FirebaseAuth.instance;
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
@@ -171,8 +171,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   /// เริ่มนับถอยหลังหน่วงเวลา
-  /// - [incrementOnFinish]: true สำหรับ Smartlink (บวกยอด +1 ครั้งเดียวหลังครบ 10 วิ)
-  /// - [incrementOnFinish]: false สำหรับวิดีโอ SDK (บวกยอดใน Service แล้ว รอพักปุ่ม 6 วิ)
+  /// - [incrementOnFinish]: true สำหรับ Smartlink (บวกยอด +1 ครั้งเดียวหลังครบ 5 วิ)
+  /// - [incrementOnFinish]: false สำหรับวิดีโอ SDK (บวกยอดใน Service แล้ว รอพักปุ่ม 5 วิ)
   void _startAdCountdown({
     required int seconds,
     required bool incrementOnFinish,
@@ -280,14 +280,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
       }
 
       if (result.usedFallbackSmartlink) {
-        // กรณี Fallback ไปเปิด Smartlink: นับถอยหลัง 10 วิแล้วค่อยบวก +1 ครั้งเดียว
+        // กรณี Fallback ไปเปิด Smartlink: นับถอยหลัง 5 วิแล้วค่อยบวก +1 ครั้งเดียว
         _startAdCountdown(
           seconds: _smartlinkCountdownSeconds,
           incrementOnFinish: true,
           showSmartlinkCompleteMessage: true,
         );
       } else {
-        // กรณีดูวิดีโอ Unity SDK จบ: บวกยอดไปแล้วใน Service และหน่วง 6 วิพักปุ่ม
+        // กรณีดูวิดีโอ Unity SDK จบ: บวกยอดไปแล้วใน Service และหน่วง 5 วิพักปุ่ม
         setState(() {
           _todayAdWatchCount = result.watchCount;
         });
