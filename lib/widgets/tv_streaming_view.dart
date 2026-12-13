@@ -115,13 +115,9 @@ class _TvStreamingViewState extends State<TvStreamingView> {
       configuration: const PlayerConfiguration(
         osc: false,
         bufferSize: 32 * 1024 * 1024,
-        options: {
-          'video-sync': 'display-resample',
-          'audio-buffer': '0.5',
-          'demuxer-readahead-secs': '10',
-        },
       ),
     );
+    unawaited(_configureMpvProperties(_player));
     _videoController = VideoController(_player);
 
     _playingSub = _player.stream.playing.listen((playing) {
@@ -151,6 +147,19 @@ class _TvStreamingViewState extends State<TvStreamingView> {
 
     _rebuildChannels(autoPlayFirst: true);
     _resetControlsHideTimer();
+  }
+
+  Future<void> _configureMpvProperties(Player player) async {
+    final platformPlayer = player.platform;
+    if (platformPlayer is NativePlayer) {
+      try {
+        await platformPlayer.setProperty('video-sync', 'display-resample');
+        await platformPlayer.setProperty('audio-buffer', '0.5');
+        await platformPlayer.setProperty('demuxer-readahead-secs', '10');
+      } catch (e) {
+        debugPrint('TvStreamingView mpv property warning: $e');
+      }
+    }
   }
 
   @override
