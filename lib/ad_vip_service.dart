@@ -370,7 +370,7 @@ class AdVipService {
         usedFallbackSmartlink: true,
         watchCount: currentCount,
         message:
-            'เปิดโฆษณาสำรองแล้ว ระบบจะนับยอดเพิ่มให้อัตโนมัติหลังครบ 10 วินาที',
+            'เปิดโฆษณาสำรองแล้ว ระบบจะนับยอดเพิ่มให้อัตโนมัติหลังครบ 5 วินาที',
       );
     }
 
