@@ -7,15 +7,21 @@ class FallbackMediaKitPlayer {
   Player? _player;
   VideoController? _videoController;
   StreamSubscription<bool>? _playingSub;
+  StreamSubscription<bool>? _bufferingSub;
+  StreamSubscription<String>? _errorSub;
   StreamSubscription<Duration>? _posSub;
   StreamSubscription<Duration>? _durSub;
 
   bool _isPlaying = false;
+  bool _isBuffering = false;
+  String? _lastError;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
 
   bool get isReady => _player != null && _videoController != null;
   bool get isPlaying => _isPlaying;
+  bool get isBuffering => _isBuffering;
+  String? get lastError => _lastError;
   Duration get position => _position;
   Duration get duration => _duration;
 
@@ -27,12 +33,33 @@ class FallbackMediaKitPlayer {
   }) async {
     await dispose();
 
-    final player = Player();
+    final player = Player(
+      configuration: const PlayerConfiguration(
+        osc: false,
+        bufferSize: 32 * 1024 * 1024,
+      ),
+    );
     final controller = VideoController(player);
+
+    _player = player;
+    _videoController = controller;
+    _lastError = null;
+    _isBuffering = true;
 
     _playingSub = player.stream.playing.listen((playing) {
       _isPlaying = playing;
       onStateChanged();
+    });
+    _bufferingSub = player.stream.buffering.listen((buffering) {
+      _isBuffering = buffering;
+      onStateChanged();
+    });
+    _errorSub = player.stream.error.listen((err) {
+      if (err.trim().isNotEmpty) {
+        _lastError = err;
+        debugPrint('FallbackMediaKitPlayer error: $err');
+        onStateChanged();
+      }
     });
     _posSub = player.stream.position.listen((pos) {
       _position = pos;
@@ -55,8 +82,6 @@ class FallbackMediaKitPlayer {
       await player.seek(startPosition);
     }
 
-    _player = player;
-    _videoController = controller;
     onStateChanged();
   }
 
@@ -88,9 +113,13 @@ class FallbackMediaKitPlayer {
 
   Future<void> dispose() async {
     await _playingSub?.cancel();
+    await _bufferingSub?.cancel();
+    await _errorSub?.cancel();
     await _posSub?.cancel();
     await _durSub?.cancel();
     _playingSub = null;
+    _bufferingSub = null;
+    _errorSub = null;
     _posSub = null;
     _durSub = null;
 
