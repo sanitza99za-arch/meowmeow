@@ -86,11 +86,15 @@ class _TvStreamingViewState extends State<TvStreamingView> {
   bool _onlyHd = false;
   int _activeChannelIndex = 0;
   bool _isPlaying = true;
+  bool _isBuffering = false;
+  String? _playerError;
   bool _isFullscreen = false;
   bool _showFullscreenChannelDrawer = false;
   bool _showOverlayControls = true;
   Timer? _controlsHideTimer;
   StreamSubscription<bool>? _playingSub;
+  StreamSubscription<bool>? _bufferingSub;
+  StreamSubscription<String>? _errorSub;
 
   static const Duration _autoHideDelay = Duration(seconds: 4);
 
@@ -110,6 +114,7 @@ class _TvStreamingViewState extends State<TvStreamingView> {
     _player = Player(
       configuration: const PlayerConfiguration(
         osc: false,
+        bufferSize: 32 * 1024 * 1024,
       ),
     );
     _videoController = VideoController(_player);
@@ -118,6 +123,23 @@ class _TvStreamingViewState extends State<TvStreamingView> {
       if (mounted) {
         setState(() {
           _isPlaying = playing;
+        });
+      }
+    });
+
+    _bufferingSub = _player.stream.buffering.listen((buffering) {
+      if (mounted) {
+        setState(() {
+          _isBuffering = buffering;
+        });
+      }
+    });
+
+    _errorSub = _player.stream.error.listen((err) {
+      if (mounted && err.trim().isNotEmpty) {
+        debugPrint('TV Stream Error: $err');
+        setState(() {
+          _playerError = 'สตรีมช่องนี้ขัดข้องชั่วคราว';
         });
       }
     });
@@ -138,6 +160,8 @@ class _TvStreamingViewState extends State<TvStreamingView> {
   void dispose() {
     _controlsHideTimer?.cancel();
     _playingSub?.cancel();
+    _bufferingSub?.cancel();
+    _errorSub?.cancel();
     _searchController.dispose();
     _listScrollController.dispose();
     if (_isFullscreen) {
@@ -289,6 +313,8 @@ class _TvStreamingViewState extends State<TvStreamingView> {
 
     setState(() {
       _activeChannelIndex = index;
+      _playerError = null;
+      _isBuffering = true;
       _showOverlayControls = true;
       if (closeDrawer) {
         _showFullscreenChannelDrawer = false;
@@ -306,6 +332,12 @@ class _TvStreamingViewState extends State<TvStreamingView> {
       );
     } catch (e) {
       debugPrint('TV Play Error: $e');
+      if (mounted) {
+        setState(() {
+          _isBuffering = false;
+          _playerError = 'ไม่สามารถเปิดสตรีมช่องนี้ได้';
+        });
+      }
     }
   }
 
@@ -577,6 +609,33 @@ class _TvStreamingViewState extends State<TvStreamingView> {
                   controller: _videoController,
                   controls: NoVideoControls,
                 ),
+                if (_isBuffering && _playerError == null)
+                  const IgnorePointer(
+                    child: Center(
+                      child: CircularProgressIndicator(
+                        color: Color(0xFFE53935),
+                        strokeWidth: 2.5,
+                      ),
+                    ),
+                  ),
+                if (_playerError != null)
+                  IgnorePointer(
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.75),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          _playerError!,
+                          style: const TextStyle(
+                              color: Colors.white70, fontSize: 12),
+                        ),
+                      ),
+                    ),
+                  ),
                 GestureDetector(
                   behavior: HitTestBehavior.translucent,
                   onTap: _toggleOverlayControls,
@@ -588,7 +647,6 @@ class _TvStreamingViewState extends State<TvStreamingView> {
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          // Top overlay bar
                           Positioned(
                             top: 8,
                             left: 10,
@@ -739,7 +797,6 @@ class _TvStreamingViewState extends State<TvStreamingView> {
                               ],
                             ),
                           ),
-                          // Center prev / play-pause / next controls
                           Center(
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -802,7 +859,6 @@ class _TvStreamingViewState extends State<TvStreamingView> {
                               ],
                             ),
                           ),
-                          // Bottom bar (fades in/out with overlay controls)
                           Positioned(
                             bottom: 8,
                             left: 12,
@@ -884,7 +940,6 @@ class _TvStreamingViewState extends State<TvStreamingView> {
                               ],
                             ),
                           ),
-                          // Bottom-right fullscreen toggle button
                           Positioned(
                             bottom: 6,
                             right: 8,
@@ -1048,7 +1103,6 @@ class _TvStreamingViewState extends State<TvStreamingView> {
             child: _buildPlayerSection(activeChannel),
           ),
           _buildActiveChannelBanner(activeChannel),
-          // Search + HD filter pill
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Row(
@@ -1129,7 +1183,6 @@ class _TvStreamingViewState extends State<TvStreamingView> {
               ],
             ),
           ),
-          // Filter chips row
           SizedBox(
             height: 44,
             child: ListView.separated(
@@ -1167,7 +1220,6 @@ class _TvStreamingViewState extends State<TvStreamingView> {
               },
             ),
           ),
-          // Channel list
           Expanded(
             child: filtered.isEmpty
                 ? const Center(
