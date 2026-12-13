@@ -115,6 +115,11 @@ class _TvStreamingViewState extends State<TvStreamingView> {
       configuration: const PlayerConfiguration(
         osc: false,
         bufferSize: 32 * 1024 * 1024,
+        options: {
+          'video-sync': 'display-resample',
+          'audio-buffer': '0.5',
+          'demuxer-readahead-secs': '10',
+        },
       ),
     );
     _videoController = VideoController(_player);
