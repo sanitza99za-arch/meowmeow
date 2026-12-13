@@ -25,6 +25,19 @@ class FallbackMediaKitPlayer {
   Duration get position => _position;
   Duration get duration => _duration;
 
+  Future<void> _configureMpvProperties(Player player) async {
+    final platformPlayer = player.platform;
+    if (platformPlayer is NativePlayer) {
+      try {
+        await platformPlayer.setProperty('video-sync', 'display-resample');
+        await platformPlayer.setProperty('audio-buffer', '0.5');
+        await platformPlayer.setProperty('demuxer-readahead-secs', '10');
+      } catch (e) {
+        debugPrint('FallbackMediaKitPlayer mpv property warning: $e');
+      }
+    }
+  }
+
   Future<void> start({
     required String url,
     Map<String, String>? headers,
@@ -37,13 +50,10 @@ class FallbackMediaKitPlayer {
       configuration: const PlayerConfiguration(
         osc: false,
         bufferSize: 32 * 1024 * 1024,
-        options: {
-          'video-sync': 'display-resample',
-          'audio-buffer': '0.5',
-          'demuxer-readahead-secs': '10',
-        },
       ),
     );
+    await _configureMpvProperties(player);
+
     final controller = VideoController(player);
 
     _player = player;
