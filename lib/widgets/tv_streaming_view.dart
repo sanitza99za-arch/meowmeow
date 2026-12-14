@@ -148,9 +148,9 @@ class _TvStreamingViewState extends State<TvStreamingView> {
     });
 
     _logSub = _player.stream.log.listen((entry) {
-      if (entry.level == PlayerLogLevel.error ||
-          entry.level == PlayerLogLevel.warn) {
-        debugPrint('TV MPV [${entry.level.name}] ${entry.prefix}: ${entry.text}');
+      final lvl = entry.level.toLowerCase();
+      if (lvl == 'error' || lvl == 'warn' || lvl == 'fatal') {
+        debugPrint('TV MPV [$lvl] ${entry.prefix}: ${entry.text}');
       }
     });
 
