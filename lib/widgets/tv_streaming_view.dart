@@ -1,5 +1,6 @@
 // lib/widgets/tv_streaming_view.dart
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
@@ -150,11 +151,13 @@ class _TvStreamingViewState extends State<TvStreamingView> {
   }
 
   Future<void> _configureMpvProperties(Player player) async {
+    if (kIsWeb) return;
     final platformPlayer = player.platform;
     if (platformPlayer is NativePlayer) {
       try {
-        await platformPlayer.setProperty('video-sync', 'audio');
-        await platformPlayer.setProperty('demuxer-readahead-secs', '10');
+        final dynamic native = platformPlayer;
+        await native.setProperty('video-sync', 'audio');
+        await native.setProperty('demuxer-readahead-secs', '10');
       } catch (e) {
         debugPrint('TvStreamingView mpv property warning: $e');
       }
