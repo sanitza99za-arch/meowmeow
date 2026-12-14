@@ -157,7 +157,11 @@ class _TvStreamingViewState extends State<TvStreamingView> {
       try {
         final dynamic native = platformPlayer;
         await native.setProperty('video-sync', 'audio');
-        await native.setProperty('demuxer-readahead-secs', '10');
+        await native.setProperty('demuxer-readahead-secs', '15');
+        await native.setProperty('cache', 'yes');
+        await native.setProperty('cache-secs', '15');
+        await native.setProperty('demuxer-max-bytes', '67108864');
+        await native.setProperty('hwdec', 'no');
       } catch (e) {
         debugPrint('TvStreamingView mpv property warning: $e');
       }
