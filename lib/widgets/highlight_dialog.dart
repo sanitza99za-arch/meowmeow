@@ -315,13 +315,16 @@ class _HighlightDialogBodyState extends State<_HighlightDialogBody>
   late MapEntry<String, dynamic> _currentPick;
   VideoPlayerController? _videoController;
   Timer? _countdownTimer;
+
   final ValueNotifier<int> _remainingSecondsNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<bool> _mutedNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> _pausedNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> _hasCountdownNotifier = ValueNotifier<bool>(false);
+
   int _previewRequestId = 0;
   int _currentCycleTotalSeconds = 0;
   bool _isVideoReady = false;
   bool _hasVideoError = false;
-  bool _isMuted = false;
-  bool _isAutoRotatePaused = false;
   bool _isClosing = false;
   bool _isDisposing = false;
 
@@ -350,10 +353,10 @@ class _HighlightDialogBodyState extends State<_HighlightDialogBody>
         mounted) {
       final controller = _videoController;
       if (controller != null && _isVideoReady && !_hasVideoError) {
-        unawaited(controller.setVolume(_isMuted ? 0.0 : 1.0));
+        unawaited(controller.setVolume(_mutedNotifier.value ? 0.0 : 1.0));
         unawaited(controller.play());
       }
-      if (!_isAutoRotatePaused && _remainingSecondsNotifier.value > 0) {
+      if (!_pausedNotifier.value && _remainingSecondsNotifier.value > 0) {
         _runCountdownTicker();
       }
     }
@@ -407,6 +410,7 @@ class _HighlightDialogBodyState extends State<_HighlightDialogBody>
     _currentCycleTotalSeconds = 0;
     if (!_isDisposing) {
       _remainingSecondsNotifier.value = 0;
+      _hasCountdownNotifier.value = false;
     }
   }
 
@@ -415,7 +419,7 @@ class _HighlightDialogBodyState extends State<_HighlightDialogBody>
     if (_isClosing ||
         _isDisposing ||
         !mounted ||
-        _isAutoRotatePaused ||
+        _pausedNotifier.value ||
         _remainingSecondsNotifier.value <= 0) {
       return;
     }
@@ -442,12 +446,11 @@ class _HighlightDialogBodyState extends State<_HighlightDialogBody>
     if (_isClosing || _isDisposing || !mounted) return;
 
     final totalSeconds = StartupHighlightDialog._pickRandomPreviewSeconds();
-    setState(() {
-      _currentCycleTotalSeconds = totalSeconds;
-    });
+    _currentCycleTotalSeconds = totalSeconds;
     _remainingSecondsNotifier.value = totalSeconds;
+    _hasCountdownNotifier.value = true;
 
-    if (!_isAutoRotatePaused) {
+    if (!_pausedNotifier.value) {
       _runCountdownTicker();
     }
   }
@@ -455,24 +458,17 @@ class _HighlightDialogBodyState extends State<_HighlightDialogBody>
   void _toggleAutoRotatePause() {
     if (_currentCycleTotalSeconds <= 0 || _isClosing || _isDisposing) return;
 
-    if (!_isAutoRotatePaused) {
+    if (!_pausedNotifier.value) {
       _cancelCountdownTimer();
-      setState(() {
-        _isAutoRotatePaused = true;
-      });
+      _pausedNotifier.value = true;
     } else {
       if (_remainingSecondsNotifier.value <= 0) {
         final totalSeconds = StartupHighlightDialog._pickRandomPreviewSeconds();
-        setState(() {
-          _isAutoRotatePaused = false;
-          _currentCycleTotalSeconds = totalSeconds;
-        });
+        _currentCycleTotalSeconds = totalSeconds;
         _remainingSecondsNotifier.value = totalSeconds;
-      } else {
-        setState(() {
-          _isAutoRotatePaused = false;
-        });
+        _hasCountdownNotifier.value = true;
       }
+      _pausedNotifier.value = false;
       _runCountdownTicker();
     }
   }
@@ -568,7 +564,7 @@ class _HighlightDialogBodyState extends State<_HighlightDialogBody>
       }
 
       await controller.setLooping(true);
-      await controller.setVolume(_isMuted ? 0.0 : 1.0);
+      await controller.setVolume(_mutedNotifier.value ? 0.0 : 1.0);
 
       final seekPosition = StartupHighlightDialog._pickRandomSeekPosition(
         controller.value.duration,
@@ -619,10 +615,8 @@ class _HighlightDialogBodyState extends State<_HighlightDialogBody>
 
   Future<void> _toggleMute() async {
     if (_isClosing || _isDisposing) return;
-    final nextMuted = !_isMuted;
-    setState(() {
-      _isMuted = nextMuted;
-    });
+    final nextMuted = !_mutedNotifier.value;
+    _mutedNotifier.value = nextMuted;
     try {
       await _videoController?.setVolume(nextMuted ? 0.0 : 1.0);
     } catch (_) {}
@@ -655,6 +649,9 @@ class _HighlightDialogBodyState extends State<_HighlightDialogBody>
     WidgetsBinding.instance.removeObserver(this);
     _cancelCountdownTimer();
     _remainingSecondsNotifier.dispose();
+    _mutedNotifier.dispose();
+    _pausedNotifier.dispose();
+    _hasCountdownNotifier.dispose();
     final activeController = _videoController;
     _videoController = null;
     unawaited(_disposeControllerSafely(activeController));
@@ -691,7 +688,11 @@ class _HighlightDialogBodyState extends State<_HighlightDialogBody>
     final item = _currentPick.value;
     final title = StartupHighlightDialog._extractTitle(item);
     final imageUrl = StartupHighlightDialog._extractImage(item);
-    final showCountdownControls = _currentCycleTotalSeconds > 0;
+    final videoSize = _videoController?.value.size;
+    final videoWidth =
+        (videoSize != null && videoSize.width > 0) ? videoSize.width : 16.0;
+    final videoHeight =
+        (videoSize != null && videoSize.height > 0) ? videoSize.height : 9.0;
 
     return Dialog(
       backgroundColor: Colors.transparent,
@@ -733,8 +734,8 @@ class _HighlightDialogBodyState extends State<_HighlightDialogBody>
                               fit: BoxFit.cover,
                               clipBehavior: Clip.hardEdge,
                               child: SizedBox(
-                                width: _videoController!.value.size.width,
-                                height: _videoController!.value.size.height,
+                                width: videoWidth,
+                                height: videoHeight,
                                 child: VideoPlayer(_videoController!),
                               ),
                             ),
@@ -782,87 +783,117 @@ class _HighlightDialogBodyState extends State<_HighlightDialogBody>
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         if (_isVideoReady && !_hasVideoError) ...[
-                          InkWell(
-                            onTap: _toggleMute,
-                            borderRadius: BorderRadius.circular(999),
-                            child: Container(
-                              padding: const EdgeInsets.all(6),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.65),
-                                shape: BoxShape.circle,
-                              ),
-                              child: Icon(
-                                _isMuted
-                                    ? Icons.volume_off_rounded
-                                    : Icons.volume_up_rounded,
-                                size: 16,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                        ],
-                        if (showCountdownControls) ...[
-                          ValueListenableBuilder<int>(
-                            valueListenable: _remainingSecondsNotifier,
-                            builder: (context, remaining, _) {
-                              if (remaining <= 0) {
-                                return const SizedBox.shrink();
-                              }
-                              return Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.72),
-                                  borderRadius: BorderRadius.circular(999),
-                                  border: Border.all(
-                                    color: _isAutoRotatePaused
-                                        ? Colors.white54
-                                        : Colors.amber.withValues(alpha: 0.65),
-                                    width: 0.8,
+                          ValueListenableBuilder<bool>(
+                            valueListenable: _mutedNotifier,
+                            builder: (context, isMuted, _) {
+                              return InkWell(
+                                onTap: _toggleMute,
+                                borderRadius: BorderRadius.circular(999),
+                                child: Container(
+                                  padding: const EdgeInsets.all(6),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.65),
+                                    shape: BoxShape.circle,
                                   ),
-                                ),
-                                child: Text(
-                                  _isAutoRotatePaused
-                                      ? 'พัก $remainingวิ'
-                                      : 'ถัดไป $remainingวิ',
-                                  style: TextStyle(
-                                    color: _isAutoRotatePaused
-                                        ? Colors.white70
-                                        : Colors.amber,
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.bold,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
+                                  child: Icon(
+                                    isMuted
+                                        ? Icons.volume_off_rounded
+                                        : Icons.volume_up_rounded,
+                                    size: 16,
+                                    color: Colors.white,
                                   ),
                                 ),
                               );
                             },
                           ),
-                          const SizedBox(width: 4),
-                          InkWell(
-                            onTap: _toggleAutoRotatePause,
-                            borderRadius: BorderRadius.circular(999),
-                            child: Container(
-                              padding: const EdgeInsets.all(6),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.65),
-                                shape: BoxShape.circle,
-                              ),
-                              child: Icon(
-                                _isAutoRotatePaused
-                                    ? Icons.play_arrow_rounded
-                                    : Icons.pause_rounded,
-                                size: 16,
-                                color: Colors.amber,
-                              ),
-                            ),
-                          ),
                           const SizedBox(width: 6),
                         ],
+                        ValueListenableBuilder<bool>(
+                          valueListenable: _hasCountdownNotifier,
+                          builder: (context, hasCountdown, _) {
+                            if (!hasCountdown) {
+                              return const SizedBox.shrink();
+                            }
+                            return Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                ValueListenableBuilder<bool>(
+                                  valueListenable: _pausedNotifier,
+                                  builder: (context, isPaused, _) {
+                                    return ValueListenableBuilder<int>(
+                                      valueListenable: _remainingSecondsNotifier,
+                                      builder: (context, remaining, _) {
+                                        if (remaining <= 0) {
+                                          return const SizedBox.shrink();
+                                        }
+                                        return Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 4,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: Colors.black
+                                                .withValues(alpha: 0.72),
+                                            borderRadius:
+                                                BorderRadius.circular(999),
+                                            border: Border.all(
+                                              color: isPaused
+                                                  ? Colors.white54
+                                                  : Colors.amber
+                                                      .withValues(alpha: 0.65),
+                                              width: 0.8,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            isPaused
+                                                ? 'พัก $remainingวิ'
+                                                : 'ถัดไป $remainingวิ',
+                                            style: TextStyle(
+                                              color: isPaused
+                                                  ? Colors.white70
+                                                  : Colors.amber,
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.bold,
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    );
+                                  },
+                                ),
+                                const SizedBox(width: 4),
+                                ValueListenableBuilder<bool>(
+                                  valueListenable: _pausedNotifier,
+                                  builder: (context, isPaused, _) {
+                                    return InkWell(
+                                      onTap: _toggleAutoRotatePause,
+                                      borderRadius: BorderRadius.circular(999),
+                                      child: Container(
+                                        padding: const EdgeInsets.all(6),
+                                        decoration: BoxDecoration(
+                                          color: Colors.black
+                                              .withValues(alpha: 0.65),
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: Icon(
+                                          isPaused
+                                              ? Icons.play_arrow_rounded
+                                              : Icons.pause_rounded,
+                                          size: 16,
+                                          color: Colors.amber,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                            );
+                          },
+                        ),
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 10,
