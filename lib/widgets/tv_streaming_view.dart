@@ -1,73 +1,129 @@
-// lib/widgets/tv_streaming_view.dart
 import 'dart:async';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:media_kit/media_kit.dart';
-import 'package:media_kit_video/media_kit_video.dart';
+import 'package:video_player/video_player.dart';
 
-import '../app_theme.dart';
-import '../models.dart';
-
-class _TvChannelEntry {
-  final int index;
+class TvChannelItem {
   final String name;
-  final String image;
-  final String info;
   final String url;
-  final String referer;
-  final String userAgent;
-  final String tag;
+  final String? logo;
+  final String? group;
+  final String? userAgent;
+  final String? referer;
+  final Map<String, String>? extraHeaders;
 
-  const _TvChannelEntry({
-    required this.index,
+  const TvChannelItem({
     required this.name,
-    required this.image,
-    required this.info,
     required this.url,
-    required this.referer,
-    required this.userAgent,
-    required this.tag,
+    this.logo,
+    this.group,
+    this.userAgent,
+    this.referer,
+    this.extraHeaders,
   });
 
-  String get indexLabel => (index + 1).toString().padLeft(2, '0');
+  factory TvChannelItem.fromDynamic(dynamic raw) {
+    if (raw is Map) {
+      final map = Map<String, dynamic>.from(raw);
 
-  String get resolutionBadge {
-    final text = '$name $info'.toLowerCase();
-    if (text.contains('4k') || text.contains('2160')) return '4K';
-    if (text.contains('1080')) return '1080p';
-    if (text.contains('720')) return '720p';
-    if (text.contains('576')) return '576p';
-    if (text.contains('480')) return '480p';
-    return 'HD';
+      final name = (map['name'] ??
+              map['title'] ??
+              map['tvg-name'] ??
+              map['channel_name'] ??
+              'ช่องทีวี')
+          .toString()
+          .trim();
+
+      final url = (map['url'] ??
+              map['stream_url'] ??
+              map['link'] ??
+              map['src'] ??
+              '')
+          .toString()
+          .trim();
+
+      final logo = (map['logo'] ??
+              map['tvg-logo'] ??
+              map['icon'] ??
+              map['image'] ??
+              map['tvg_logo'])
+          ?.toString()
+          .trim();
+
+      final group = (map['group'] ??
+              map['group-title'] ??
+              map['group_title'] ??
+              map['category'] ??
+              map['cat'])
+          ?.toString()
+          .trim();
+
+      final userAgent = (map['userAgent'] ??
+              map['user_agent'] ??
+              map['http_user_agent'] ??
+              map['ua'])
+          ?.toString()
+          .trim();
+
+      final referer = (map['referer'] ??
+              map['referrer'] ??
+              map['http_referer'])
+          ?.toString()
+          .trim();
+
+      Map<String, String>? headersMap;
+      if (map['headers'] is Map) {
+        headersMap = {};
+        (map['headers'] as Map).forEach((k, v) {
+          if (k != null && v != null && k.toString().trim().isNotEmpty) {
+            headersMap![k.toString().trim()] = v.toString();
+          }
+        });
+      }
+
+      return TvChannelItem(
+        name: name.isEmpty ? 'ช่องทีวี' : name,
+        url: url,
+        logo: (logo == null || logo.isEmpty) ? null : logo,
+        group: (group == null || group.isEmpty) ? 'ทั่วไป' : group,
+        userAgent: (userAgent == null || userAgent.isEmpty) ? null : userAgent,
+        referer: (referer == null || referer.isEmpty) ? null : referer,
+        extraHeaders: headersMap,
+      );
+    }
+
+    return TvChannelItem(
+      name: 'ช่องทีวี',
+      url: raw?.toString().trim() ?? '',
+      group: 'ทั่วไป',
+    );
   }
 
-  Map<String, String> get headers {
-    final map = <String, String>{};
-    if (referer.trim().isNotEmpty) {
-      map['Referer'] = referer.trim();
+  Map<String, String> buildHttpHeaders() {
+    final headers = <String, String>{};
+    if (extraHeaders != null) {
+      headers.addAll(extraHeaders!);
     }
-    if (userAgent.trim().isNotEmpty) {
-      map['User-Agent'] = userAgent.trim();
+    if (userAgent != null && userAgent!.isNotEmpty) {
+      headers['User-Agent'] = userAgent!;
     }
-    return map;
+    if (referer != null && referer!.isNotEmpty) {
+      headers['Referer'] = referer!;
+    }
+    return headers;
   }
 }
 
 class TvStreamingView extends StatefulWidget {
-  final List<dynamic> items;
-  final AppThemeOption theme;
-  final Future<void> Function()? onRefresh;
-  final VoidCallback? onBackToHome;
-  final ValueChanged<bool>? onFullscreenChanged;
+  final List<dynamic> channels;
+  final int initialIndex;
+  final String? title;
 
   const TvStreamingView({
     super.key,
-    required this.items,
-    required this.theme,
-    this.onRefresh,
-    this.onBackToHome,
-    this.onFullscreenChanged,
+    required this.channels,
+    this.initialIndex = 0,
+    this.title,
   });
 
   @override
@@ -76,1315 +132,659 @@ class TvStreamingView extends StatefulWidget {
 
 class _TvStreamingViewState extends State<TvStreamingView> {
   final TextEditingController _searchController = TextEditingController();
-  final ScrollController _listScrollController = ScrollController();
 
-  late final Player _player;
-  late final VideoController _videoController;
+  late final List<TvChannelItem> _allChannels;
+  late final List<String> _groups;
 
-  List<_TvChannelEntry> _allChannels = [];
+  VideoPlayerController? _controller;
+  Timer? _initTimeoutTimer;
+  Timer? _hideControlsTimer;
+
+  int _currentIndex = 0;
+  String _selectedGroup = 'ทั้งหมด';
   String _searchQuery = '';
-  String _selectedFilter = 'ทั้งหมด';
-  bool _onlyHd = false;
-  int _activeChannelIndex = 0;
-  bool _isPlaying = true;
-  bool _isBuffering = false;
-  String? _playerError;
+
+  bool _isLoading = true;
+  bool _isPlaying = false;
+  bool _isMuted = false;
   bool _isFullscreen = false;
-  bool _showFullscreenChannelDrawer = false;
-  bool _showOverlayControls = true;
-  Timer? _controlsHideTimer;
-  StreamSubscription<bool>? _playingSub;
-  StreamSubscription<bool>? _bufferingSub;
-  StreamSubscription<String>? _errorSub;
-  StreamSubscription<PlayerLog>? _logSub;
+  bool _showControls = true;
+  bool _showDebugBox = false;
+  String? _errorMessage;
+  Map<String, String> _lastHeaders = const {};
 
-  static const Duration _autoHideDelay = Duration(seconds: 4);
-
-  static const List<String> _filterTabs = [
-    'ทั้งหมด',
-    'ทีวีดิจิทัล',
-    'ไทยลีก',
-    'กีฬาสด',
-    'ภาพยนตร์',
-    'การ์ตูน',
-    'ข่าว/บันเทิง',
-  ];
+  List<TvChannelItem> get _filteredChannels {
+    return _allChannels.where((item) {
+      final matchGroup =
+          _selectedGroup == 'ทั้งหมด' || (item.group ?? 'ทั่วไป') == _selectedGroup;
+      final q = _searchQuery.trim().toLowerCase();
+      final matchQuery = q.isEmpty ||
+          item.name.toLowerCase().contains(q) ||
+          (item.group ?? '').toLowerCase().contains(q);
+      return matchGroup && matchQuery;
+    }).toList();
+  }
 
   @override
   void initState() {
     super.initState();
-    _player = Player(
-      configuration: const PlayerConfiguration(
-        osc: false,
-        bufferSize: 32 * 1024 * 1024,
-      ),
-    );
-    unawaited(_configureMpvProperties(_player));
-    _videoController = VideoController(_player);
+    _allChannels = widget.channels
+        .map(TvChannelItem.fromDynamic)
+        .where((e) => e.url.isNotEmpty)
+        .toList();
 
-    _playingSub = _player.stream.playing.listen((playing) {
-      if (mounted) {
-        setState(() {
-          _isPlaying = playing;
-        });
-      }
-    });
-
-    _bufferingSub = _player.stream.buffering.listen((buffering) {
-      if (mounted) {
-        setState(() {
-          _isBuffering = buffering;
-        });
-      }
-    });
-
-    _errorSub = _player.stream.error.listen((err) {
-      if (mounted && err.trim().isNotEmpty) {
-        debugPrint('TV Stream Error Detail: $err');
-        setState(() {
-          _playerError = err.trim();
-        });
-      }
-    });
-
-    _logSub = _player.stream.log.listen((entry) {
-      final lvl = entry.level.toLowerCase();
-      if (lvl == 'error' || lvl == 'warn' || lvl == 'fatal') {
-        debugPrint('TV MPV [$lvl] ${entry.prefix}: ${entry.text}');
-      }
-    });
-
-    _rebuildChannels(autoPlayFirst: true);
-    _resetControlsHideTimer();
-  }
-
-  Future<void> _configureMpvProperties(Player player) async {
-    if (kIsWeb) return;
-    final platformPlayer = player.platform;
-    if (platformPlayer is NativePlayer) {
-      try {
-        final dynamic native = platformPlayer;
-        await native.setProperty('video-sync', 'audio');
-        await native.setProperty('demuxer-readahead-secs', '15');
-        await native.setProperty('cache', 'yes');
-        await native.setProperty('cache-secs', '15');
-        await native.setProperty('demuxer-max-bytes', '67108864');
-        await native.setProperty('hwdec', 'no');
-      } catch (e) {
-        debugPrint('TvStreamingView mpv property warning: $e');
-      }
+    final groupSet = <String>{'ทั้งหมด'};
+    for (final ch in _allChannels) {
+      groupSet.add(ch.group ?? 'ทั่วไป');
     }
-  }
+    _groups = groupSet.toList();
 
-  @override
-  void didUpdateWidget(covariant TvStreamingView oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.items != widget.items) {
-      _rebuildChannels(autoPlayFirst: false);
+    if (_allChannels.isEmpty) {
+      _isLoading = false;
+      _errorMessage = 'ไม่พบรายการช่องทีวีที่มีลิงก์ใช้งานได้';
+      return;
     }
+
+    _currentIndex = widget.initialIndex.clamp(0, _allChannels.length - 1);
+    _playChannelAt(_currentIndex);
   }
 
   @override
   void dispose() {
-    _controlsHideTimer?.cancel();
-    _playingSub?.cancel();
-    _bufferingSub?.cancel();
-    _errorSub?.cancel();
-    _logSub?.cancel();
+    _initTimeoutTimer?.cancel();
+    _hideControlsTimer?.cancel();
     _searchController.dispose();
-    _listScrollController.dispose();
-    if (_isFullscreen) {
-      SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    }
-    unawaited(_player.dispose());
+    _exitFullscreenSystemChrome();
+    _disposeController();
     super.dispose();
   }
 
-  void _resetControlsHideTimer() {
-    _controlsHideTimer?.cancel();
-    if (!_showOverlayControls || _showFullscreenChannelDrawer) return;
-    _controlsHideTimer = Timer(_autoHideDelay, () {
-      if (mounted && !_showFullscreenChannelDrawer) {
-        setState(() {
-          _showOverlayControls = false;
-        });
-      }
-    });
+  void _enterFullscreenSystemChrome() {
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    SystemChrome.setPreferredOrientations([
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
   }
 
-  void _toggleOverlayControls() {
-    if (_showFullscreenChannelDrawer) {
-      setState(() {
-        _showFullscreenChannelDrawer = false;
-        _showOverlayControls = true;
-      });
-      _resetControlsHideTimer();
-      return;
-    }
-
-    setState(() {
-      _showOverlayControls = !_showOverlayControls;
-    });
-    if (_showOverlayControls) {
-      _resetControlsHideTimer();
-    } else {
-      _controlsHideTimer?.cancel();
-    }
-  }
-
-  String _detectTag(String name, String info) {
-    final text = '$name $info'.toLowerCase();
-    if (text.contains('ไทยลีก') || text.contains('thai league')) {
-      return 'ไทยลีก';
-    }
-    if (text.contains('กีฬา') ||
-        text.contains('sport') ||
-        text.contains('บอล') ||
-        text.contains('ฟุตบอล') ||
-        text.contains('มวย')) {
-      return 'กีฬาสด';
-    }
-    if (text.contains('ทีวีดิจิทัล') ||
-        text.contains('3hd') ||
-        text.contains('5hd') ||
-        text.contains('7hd') ||
-        text.contains('workpoint') ||
-        text.contains('mcot') ||
-        text.contains('amarintv') ||
-        text.contains('thairath') ||
-        text.contains('one hd') ||
-        text.contains('pptv') ||
-        text.contains('mono') ||
-        text.contains('ช่อง 3') ||
-        text.contains('ช่อง 7')) {
-      return 'ทีวีดิจิทัล';
-    }
-    if (text.contains('การ์ตูน') ||
-        text.contains('cartoon') ||
-        text.contains('อนิเมะ') ||
-        text.contains('anime')) {
-      return 'การ์ตูน';
-    }
-    if (text.contains('หนัง') ||
-        text.contains('movie') ||
-        text.contains('film') ||
-        text.contains('cinema')) {
-      return 'ภาพยนตร์';
-    }
-    return 'ข่าว/บันเทิง';
-  }
-
-  void _rebuildChannels({required bool autoPlayFirst}) {
-    final list = <_TvChannelEntry>[];
-    int idx = 0;
-
-    for (final raw in widget.items) {
-      if (raw is Station) {
-        if (raw.url.trim().isEmpty) continue;
-        final tag = _detectTag(raw.name, raw.info);
-        list.add(
-          _TvChannelEntry(
-            index: idx++,
-            name: raw.name.trim(),
-            image: raw.image.trim(),
-            info: raw.info.trim().isNotEmpty ? raw.info.trim() : tag,
-            url: raw.url.trim(),
-            referer: raw.referer.trim(),
-            userAgent: raw.userAgent.trim(),
-            tag: tag,
-          ),
-        );
-      } else if (raw is SeriesGroup) {
-        for (final st in raw.stations) {
-          if (st.url.trim().isEmpty) continue;
-          final chName =
-              st.name.trim().isNotEmpty && st.name.trim() != 'ไม่มีชื่อ'
-                  ? st.name.trim()
-                  : raw.groupName.trim();
-          final chImg = st.image.trim().isNotEmpty
-              ? st.image.trim()
-              : raw.groupImage.trim();
-          final chInfo =
-              st.info.trim().isNotEmpty ? st.info.trim() : raw.groupName.trim();
-          final tag = _detectTag(chName, chInfo);
-          list.add(
-            _TvChannelEntry(
-              index: idx++,
-              name: chName,
-              image: chImg,
-              info: chInfo,
-              url: st.url.trim(),
-              referer: st.referer.trim(),
-              userAgent: st.userAgent.trim(),
-              tag: tag,
-            ),
-          );
-        }
-      }
-    }
-
-    setState(() {
-      _allChannels = list;
-      if (_activeChannelIndex >= _allChannels.length) {
-        _activeChannelIndex = 0;
-      }
-    });
-
-    if (autoPlayFirst && _allChannels.isNotEmpty) {
-      _playChannelAt(_activeChannelIndex);
-    }
-  }
-
-  Future<void> _playChannelAt(int index, {bool closeDrawer = false}) async {
-    if (index < 0 || index >= _allChannels.length) return;
-    final channel = _allChannels[index];
-
-    debugPrint('TV Play URL: ${channel.url}');
-    debugPrint('TV Play Headers: ${channel.headers}');
-
-    setState(() {
-      _activeChannelIndex = index;
-      _playerError = null;
-      _isBuffering = true;
-      _showOverlayControls = true;
-      if (closeDrawer) {
-        _showFullscreenChannelDrawer = false;
-      }
-    });
-    _resetControlsHideTimer();
-
-    try {
-      await _player.open(
-        Media(
-          channel.url,
-          httpHeaders: channel.headers.isEmpty ? null : channel.headers,
-        ),
-        play: true,
-      );
-    } catch (e) {
-      debugPrint('TV Play Error: $e');
-      if (mounted) {
-        setState(() {
-          _isBuffering = false;
-          _playerError = e.toString();
-        });
-      }
-    }
-  }
-
-  List<_TvChannelEntry> get _filteredChannels {
-    final q = _searchQuery.trim().toLowerCase();
-    return _allChannels.where((ch) {
-      if (_selectedFilter != 'ทั้งหมด' && ch.tag != _selectedFilter) {
-        return false;
-      }
-      if (_onlyHd && ch.resolutionBadge == '480p') {
-        return false;
-      }
-      if (q.isNotEmpty) {
-        final hay = '${ch.name} ${ch.info} ${ch.tag}'.toLowerCase();
-        if (!hay.contains(q)) return false;
-      }
-      return true;
-    }).toList();
-  }
-
-  int _countForFilter(String filter) {
-    if (filter == 'ทั้งหมด') return _allChannels.length;
-    return _allChannels.where((c) => c.tag == filter).length;
+  void _exitFullscreenSystemChrome() {
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    SystemChrome.setPreferredOrientations([
+      DeviceOrientation.portraitUp,
+      DeviceOrientation.portraitDown,
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
   }
 
   void _toggleFullscreen() {
-    final nextFullscreen = !_isFullscreen;
     setState(() {
-      _isFullscreen = nextFullscreen;
-      _showOverlayControls = true;
-      if (!nextFullscreen) {
-        _showFullscreenChannelDrawer = false;
-      }
+      _isFullscreen = !_isFullscreen;
+      _showControls = true;
     });
-    widget.onFullscreenChanged?.call(nextFullscreen);
-    _resetControlsHideTimer();
-
-    if (nextFullscreen) {
-      SystemChrome.setPreferredOrientations([
-        DeviceOrientation.landscapeLeft,
-        DeviceOrientation.landscapeRight,
-      ]);
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    if (_isFullscreen) {
+      _enterFullscreenSystemChrome();
+      _scheduleHideControls();
     } else {
-      SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      _hideControlsTimer?.cancel();
+      _exitFullscreenSystemChrome();
     }
   }
 
-  Widget _buildChannelLogo(String imageUrl, {double size = 42}) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: const Color(0xFF1A1C20),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Colors.white12),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: imageUrl.isNotEmpty
-          ? Image.network(
-              imageUrl,
-              fit: BoxFit.contain,
-              cacheWidth: 120,
-              errorBuilder: (_, __, ___) => const Icon(
-                Icons.live_tv_rounded,
-                color: Colors.white54,
-                size: 20,
-              ),
-            )
-          : const Icon(
-              Icons.live_tv_rounded,
-              color: Colors.white54,
-              size: 20,
-            ),
-    );
+  void _scheduleHideControls() {
+    _hideControlsTimer?.cancel();
+    _hideControlsTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted && _isPlaying && !_showDebugBox) {
+        setState(() => _showControls = false);
+      }
+    });
   }
 
-  Widget _buildFullscreenChannelDrawer() {
-    final filtered = _filteredChannels;
+  Future<void> _disposeController() async {
+    _initTimeoutTimer?.cancel();
+    final old = _controller;
+    _controller = null;
+    if (old != null) {
+      old.removeListener(_onPlayerUpdate);
+      await old.dispose();
+    }
+  }
 
-    return Container(
-      width: 310,
-      height: double.infinity,
-      decoration: const BoxDecoration(
-        color: Color(0xFF111317),
-        border: Border(
-          left: BorderSide(color: Colors.white12, width: 1),
-        ),
-      ),
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 10, 10, 6),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'เปลี่ยนช่องทีวีสด (${_allChannels.length})',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.bold,
-                    ),
+  void _onPlayerUpdate() {
+    final ctrl = _controller;
+    if (ctrl == null || !mounted) return;
+
+    final val = ctrl.value;
+    if (val.hasError) {
+      _initTimeoutTimer?.cancel();
+      setState(() {
+        _isLoading = false;
+        _isPlaying = false;
+        _errorMessage = val.errorDescription ?? 'เกิดข้อผิดพลาดระหว่างเล่นสตรีม';
+      });
+      return;
+    }
+
+    if (val.isInitialized) {
+      _initTimeoutTimer?.cancel();
+    }
+
+    setState(() {
+      _isLoading = !val.isInitialized || val.isBuffering;
+      _isPlaying = val.isPlaying;
+    });
+  }
+
+  Future<void> _playChannelAt(int index) async {
+    if (index < 0 || index >= _allChannels.length) return;
+
+    final item = _allChannels[index];
+    final headers = item.buildHttpHeaders();
+
+    debugPrint('=== TV STREAM PLAY ===');
+    debugPrint('Index   : $index / ${_allChannels.length}');
+    debugPrint('Name    : ${item.name}');
+    debugPrint('Group   : ${item.group}');
+    debugPrint('URL     : ${item.url}');
+    debugPrint('Headers : $headers');
+
+    setState(() {
+      _currentIndex = index;
+      _isLoading = true;
+      _isPlaying = false;
+      _errorMessage = null;
+      _lastHeaders = headers;
+      _showControls = true;
+    });
+
+    await _disposeController();
+
+    final uri = Uri.tryParse(item.url);
+    if (uri == null || !uri.hasScheme) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = 'รูปแบบลิงก์ไม่ถูกต้อง: ${item.url}';
+      });
+      return;
+    }
+
+    final controller = VideoPlayerController.networkUrl(
+      uri,
+      httpHeaders: headers,
+    );
+    _controller = controller;
+    controller.addListener(_onPlayerUpdate);
+
+    _initTimeoutTimer = Timer(const Duration(seconds: 20), () {
+      if (!mounted || _controller != controller) return;
+      if (!controller.value.isInitialized) {
+        debugPrint('TV Play Timeout for: ${item.url}');
+        setState(() {
+          _isLoading = false;
+          _isPlaying = false;
+          _errorMessage =
+              'หมดเวลาเชื่อมต่อสตรีม (20 วินาที) ลองกดโหลดใหม่หรือเช็กต้นทาง';
+        });
+      }
+    });
+
+    try {
+      await controller.initialize();
+      if (!mounted || _controller != controller) return;
+      await controller.setVolume(_isMuted ? 0.0 : 1.0);
+      await controller.play();
+      _initTimeoutTimer?.cancel();
+      _scheduleHideControls();
+
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _isPlaying = controller.value.isPlaying;
+        _errorMessage = null;
+      });
+    } catch (e) {
+      _initTimeoutTimer?.cancel();
+      debugPrint('TV Play Error: $e');
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _isPlaying = false;
+        _errorMessage = 'ไม่สามารถเปิดสตรีมได้: $e';
+      });
+    }
+  }
+
+  Future<void> _togglePlayPause() async {
+    final ctrl = _controller;
+    if (ctrl == null || !ctrl.value.isInitialized) {
+      await _playChannelAt(_currentIndex);
+      return;
+    }
+    if (ctrl.value.isPlaying) {
+      await ctrl.pause();
+      setState(() {
+        _isPlaying = false;
+        _showControls = true;
+      });
+    } else {
+      await ctrl.play();
+      setState(() {
+        _isPlaying = true;
+      });
+      _scheduleHideControls();
+    }
+  }
+
+  Future<void> _toggleMute() async {
+    final nextMuted = !_isMuted;
+    setState(() => _isMuted = nextMuted);
+    await _controller?.setVolume(nextMuted ? 0.0 : 1.0);
+  }
+
+  Widget _buildPlayerBox(TvChannelItem? currentChannel) {
+    final ctrl = _controller;
+    final isReady = ctrl != null && ctrl.value.isInitialized;
+
+    return GestureDetector(
+      onTap: () {
+        setState(() => _showControls = !_showControls);
+        if (_showControls && _isPlaying) {
+          _scheduleHideControls();
+        }
+      },
+      child: Container(
+        color: Colors.black,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            if (isReady && _errorMessage == null)
+              Center(
+                child: AspectRatio(
+                  aspectRatio:
+                      ctrl.value.aspectRatio > 0 ? ctrl.value.aspectRatio : 16 / 9,
+                  child: VideoPlayer(ctrl),
+                ),
+              ),
+            if (_isLoading && _errorMessage == null)
+              const Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircularProgressIndicator(color: Colors.amber),
+                  SizedBox(height: 10),
+                  Text(
+                    'กำลังเชื่อมต่อสตรีม...',
+                    style: TextStyle(color: Colors.white70, fontSize: 13),
+                  ),
+                ],
+              ),
+            if (_errorMessage != null)
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.error_outline,
+                        color: Colors.redAccent,
+                        size: 36,
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        _errorMessage!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white, fontSize: 13),
+                      ),
+                      if (currentChannel != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          'ช่อง: ${currentChannel.name}\nURL: ${currentChannel.url}\nHeaders: $_lastHeaders',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white54,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      ElevatedButton.icon(
+                        onPressed: () => _playChannelAt(_currentIndex),
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('ลองใหม่อีกครั้ง'),
+                      ),
+                    ],
                   ),
                 ),
-                InkWell(
-                  onTap: () {
-                    setState(() {
-                      _showFullscreenChannelDrawer = false;
-                      _showOverlayControls = true;
-                    });
-                    _resetControlsHideTimer();
-                  },
-                  borderRadius: BorderRadius.circular(999),
-                  child: Container(
-                    padding: const EdgeInsets.all(5),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.08),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.close_rounded,
-                      color: Colors.white70,
-                      size: 16,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          SizedBox(
-            height: 36,
-            child: ListView.separated(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              scrollDirection: Axis.horizontal,
-              itemCount: _filterTabs.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 6),
-              itemBuilder: (context, idx) {
-                final tab = _filterTabs[idx];
-                final selected = _selectedFilter == tab;
-                return InkWell(
-                  onTap: () => setState(() => _selectedFilter = tab),
-                  borderRadius: BorderRadius.circular(999),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    decoration: BoxDecoration(
-                      color: selected ? Colors.white : const Color(0xFF1A1D22),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: selected ? Colors.white : Colors.white12,
-                      ),
-                    ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      tab,
-                      style: TextStyle(
-                        color: selected ? Colors.black : Colors.white70,
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-          const SizedBox(height: 4),
-          Expanded(
-            child: filtered.isEmpty
-                ? const Center(
-                    child: Text(
-                      'ไม่พบช่องในหมวดนี้',
-                      style: TextStyle(color: Colors.white54, fontSize: 12),
-                    ),
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
-                    itemCount: filtered.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 6),
-                    itemBuilder: (context, i) {
-                      final ch = filtered[i];
-                      final isCurrent = ch.index == _activeChannelIndex;
-                      return InkWell(
-                        onTap: () =>
-                            _playChannelAt(ch.index, closeDrawer: true),
-                        borderRadius: BorderRadius.circular(11),
+              ),
+            if (_showControls) ...[
+              Positioned(
+                top: 8,
+                left: 10,
+                right: 10,
+                child: Row(
+                  children: [
+                    if (currentChannel != null)
+                      Expanded(
                         child: Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 10,
-                            vertical: 8,
+                            vertical: 4,
                           ),
                           decoration: BoxDecoration(
-                            color: isCurrent
-                                ? const Color(0xFF211417)
-                                : const Color(0xFF171A1F),
-                            borderRadius: BorderRadius.circular(11),
-                            border: Border.all(
-                              color: isCurrent
-                                  ? const Color(0xFFE53935)
-                                  : Colors.white10,
-                              width: isCurrent ? 1.3 : 1,
+                            color: Colors.black54,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            '${_currentIndex + 1}/${_allChannels.length} • ${currentChannel.name}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
                             ),
                           ),
-                          child: Row(
-                            children: [
-                              _buildChannelLogo(ch.image, size: 36),
-                              const SizedBox(width: 9),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      ch.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      'CH ${ch.index + 1} • ${ch.tag}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        color: Colors.white54,
-                                        fontSize: 10.5,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              if (isCurrent)
-                                const Icon(
-                                  Icons.graphic_eq_rounded,
-                                  color: Color(0xFFE53935),
-                                  size: 18,
-                                ),
-                            ],
-                          ),
                         ),
-                      );
-                    },
-                  ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildPlayerSection(_TvChannelEntry? activeChannel) {
-    final double playerHeight =
-        _isFullscreen ? MediaQuery.of(context).size.height : 220;
-
-    return Container(
-      width: double.infinity,
-      height: playerHeight,
-      color: Colors.black,
-      child: Row(
-        children: [
-          Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                Video(
-                  controller: _videoController,
-                  controls: NoVideoControls,
+                      ),
+                    const SizedBox(width: 8),
+                    _CircleControlButton(
+                      icon: _isMuted ? Icons.volume_off : Icons.volume_up,
+                      onTap: _toggleMute,
+                    ),
+                    const SizedBox(width: 6),
+                    _CircleControlButton(
+                      icon: Icons.refresh,
+                      onTap: () => _playChannelAt(_currentIndex),
+                    ),
+                  ],
                 ),
-                if (_isBuffering && _playerError == null)
-                  const IgnorePointer(
-                    child: Center(
-                      child: CircularProgressIndicator(
-                        color: Color(0xFFE53935),
-                        strokeWidth: 2.5,
-                      ),
-                    ),
+              ),
+              Positioned(
+                left: 12,
+                right: 12,
+                bottom: 8,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.black54,
+                    borderRadius: BorderRadius.circular(12),
                   ),
-                if (_playerError != null)
-                  IgnorePointer(
-                    child: Center(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.75),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          _playerError!,
-                          style: const TextStyle(
-                              color: Colors.white70, fontSize: 12),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      IconButton(
+                        onPressed: _currentIndex > 0
+                            ? () => _playChannelAt(_currentIndex - 1)
+                            : null,
+                        icon: const Icon(
+                          Icons.skip_previous,
+                          color: Colors.white,
                         ),
                       ),
-                    ),
-                  ),
-                GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  onTap: _toggleOverlayControls,
-                  child: AnimatedOpacity(
-                    opacity: _showOverlayControls ? 1.0 : 0.0,
-                    duration: const Duration(milliseconds: 220),
-                    child: IgnorePointer(
-                      ignoring: !_showOverlayControls,
-                      child: Stack(
-                        fit: StackFit.expand,
+                      IconButton(
+                        onPressed: _togglePlayPause,
+                        icon: Icon(
+                          _isPlaying
+                              ? Icons.pause_circle_filled
+                              : Icons.play_circle_filled,
+                          color: Colors.amber,
+                          size: 38,
+                        ),
+                      ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          Positioned(
-                            top: 8,
-                            left: 10,
-                            right: 10,
-                            child: Row(
-                              children: [
-                                if (_isFullscreen)
-                                  InkWell(
-                                    onTap: _toggleFullscreen,
-                                    borderRadius: BorderRadius.circular(999),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 9,
-                                        vertical: 5,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: Colors.black
-                                            .withValues(alpha: 0.65),
-                                        borderRadius:
-                                            BorderRadius.circular(999),
-                                        border:
-                                            Border.all(color: Colors.white24),
-                                      ),
-                                      child: const Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            Icons.arrow_back_rounded,
-                                            color: Colors.white,
-                                            size: 16,
-                                          ),
-                                          SizedBox(width: 4),
-                                          Text(
-                                            'ออกเต็มจอ',
-                                            style: TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  )
-                                else if (widget.onBackToHome != null)
-                                  InkWell(
-                                    onTap: widget.onBackToHome,
-                                    borderRadius: BorderRadius.circular(999),
-                                    child: Container(
-                                      padding: const EdgeInsets.all(6),
-                                      decoration: BoxDecoration(
-                                        color: Colors.black
-                                            .withValues(alpha: 0.55),
-                                        shape: BoxShape.circle,
-                                      ),
-                                      child: const Icon(
-                                        Icons.arrow_back_rounded,
-                                        color: Colors.white,
-                                        size: 18,
-                                      ),
-                                    ),
-                                  ),
-                                const SizedBox(width: 8),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 8, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFE53935),
-                                    borderRadius: BorderRadius.circular(5),
-                                  ),
-                                  child: const Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(Icons.circle,
-                                          size: 6, color: Colors.white),
-                                      SizedBox(width: 4),
-                                      Text(
-                                        'LIVE',
-                                        style: TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    activeChannel?.name ??
-                                        'กำลังเตรียมช่องทีวี',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.bold,
-                                      shadows: [
-                                        Shadow(
-                                            color: Colors.black, blurRadius: 6)
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                if (!_isFullscreen &&
-                                    activeChannel != null) ...[
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 7, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color:
-                                          Colors.black.withValues(alpha: 0.65),
-                                      borderRadius: BorderRadius.circular(999),
-                                      border: Border.all(
-                                        color: Colors.greenAccent
-                                            .withValues(alpha: 0.5),
-                                      ),
-                                    ),
-                                    child: const Text(
-                                      '● ตรง HD',
-                                      style: TextStyle(
-                                        color: Colors.greenAccent,
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 7, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color:
-                                          Colors.black.withValues(alpha: 0.65),
-                                      borderRadius: BorderRadius.circular(999),
-                                    ),
-                                    child: Text(
-                                      activeChannel.resolutionBadge,
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ],
+                          IconButton(
+                            onPressed: _currentIndex < _allChannels.length - 1
+                                ? () => _playChannelAt(_currentIndex + 1)
+                                : null,
+                            icon: const Icon(
+                              Icons.skip_next,
+                              color: Colors.white,
                             ),
                           ),
-                          Center(
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                IconButton(
-                                  onPressed: _allChannels.isEmpty
-                                      ? null
-                                      : () {
-                                          final prev = (_activeChannelIndex -
-                                                  1 +
-                                                  _allChannels.length) %
-                                              _allChannels.length;
-                                          _playChannelAt(prev);
-                                        },
-                                  icon: const Icon(
-                                    Icons.skip_previous_rounded,
-                                    color: Colors.white,
-                                    size: 32,
-                                  ),
-                                ),
-                                const SizedBox(width: 14),
-                                InkWell(
-                                  onTap: () {
-                                    _player.playOrPause();
-                                    _resetControlsHideTimer();
-                                  },
-                                  borderRadius: BorderRadius.circular(999),
-                                  child: Container(
-                                    padding: const EdgeInsets.all(10),
-                                    decoration: BoxDecoration(
-                                      color:
-                                          Colors.black.withValues(alpha: 0.6),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: Icon(
-                                      _isPlaying
-                                          ? Icons.pause_rounded
-                                          : Icons.play_arrow_rounded,
-                                      color: Colors.white,
-                                      size: 30,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 14),
-                                IconButton(
-                                  onPressed: _allChannels.isEmpty
-                                      ? null
-                                      : () {
-                                          final next =
-                                              (_activeChannelIndex + 1) %
-                                                  _allChannels.length;
-                                          _playChannelAt(next);
-                                        },
-                                  icon: const Icon(
-                                    Icons.skip_next_rounded,
-                                    color: Colors.white,
-                                    size: 32,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Positioned(
-                            bottom: 8,
-                            left: 12,
-                            right: 52,
-                            child: Row(
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    activeChannel != null
-                                        ? '● ${activeChannel.name} • เรียลไทม์'
-                                        : '● เรียลไทม์',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      shadows: [
-                                        Shadow(
-                                            color: Colors.black, blurRadius: 6)
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                if (_isFullscreen) ...[
-                                  const SizedBox(width: 10),
-                                  InkWell(
-                                    onTap: () {
-                                      final nextDrawer =
-                                          !_showFullscreenChannelDrawer;
-                                      setState(() {
-                                        _showFullscreenChannelDrawer =
-                                            nextDrawer;
-                                        _showOverlayControls = true;
-                                      });
-                                      if (nextDrawer) {
-                                        _controlsHideTimer?.cancel();
-                                      } else {
-                                        _resetControlsHideTimer();
-                                      }
-                                    },
-                                    borderRadius: BorderRadius.circular(8),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 9,
-                                        vertical: 4,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: _showFullscreenChannelDrawer
-                                            ? const Color(0xFFE53935)
-                                            : Colors.black
-                                                .withValues(alpha: 0.65),
-                                        borderRadius: BorderRadius.circular(8),
-                                        border:
-                                            Border.all(color: Colors.white24),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          const Icon(
-                                            Icons.format_list_bulleted_rounded,
-                                            color: Colors.white,
-                                            size: 14,
-                                          ),
-                                          const SizedBox(width: 5),
-                                          Text(
-                                            'ช่องสด (${_allChannels.length})',
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 10.5,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                          Positioned(
-                            bottom: 6,
-                            right: 8,
-                            child: InkWell(
-                              onTap: _toggleFullscreen,
-                              borderRadius: BorderRadius.circular(6),
-                              child: Container(
-                                padding: const EdgeInsets.all(5),
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.6),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Icon(
-                                  _isFullscreen
-                                      ? Icons.fullscreen_exit_rounded
-                                      : Icons.fullscreen_rounded,
-                                  color: Colors.white,
-                                  size: 20,
-                                ),
-                              ),
+                          IconButton(
+                            onPressed: _toggleFullscreen,
+                            icon: Icon(
+                              _isFullscreen
+                                  ? Icons.fullscreen_exit
+                                  : Icons.fullscreen,
+                              color: Colors.white,
                             ),
                           ),
                         ],
                       ),
-                    ),
+                    ],
                   ),
                 ),
-              ],
-            ),
-          ),
-          if (_isFullscreen && _showFullscreenChannelDrawer)
-            _buildFullscreenChannelDrawer(),
-        ],
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildActiveChannelBanner(_TvChannelEntry? activeChannel) {
-    if (activeChannel == null) return const SizedBox.shrink();
+  Widget _buildDebugPanel(TvChannelItem? currentChannel) {
+    if (!_showDebugBox || currentChannel == null) return const SizedBox.shrink();
+    final ctrl = _controller;
+    final size = ctrl?.value.size;
 
     return Container(
-      margin: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: const Color(0xFF16181C),
-        borderRadius: BorderRadius.circular(14),
+        color: const Color(0xFF18181B),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(color: Colors.white12),
       ),
-      child: Row(
-        children: [
-          _buildChannelLogo(activeChannel.image, size: 46),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        activeChannel.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    const Icon(
-                      Icons.graphic_eq_rounded,
-                      color: Color(0xFFE53935),
-                      size: 16,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '${activeChannel.info} (${activeChannel.index + 1}/${_allChannels.length})',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white60,
-                    fontSize: 11.5,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            onPressed: _allChannels.isEmpty
-                ? null
-                : () {
-                    final prev =
-                        (_activeChannelIndex - 1 + _allChannels.length) %
-                            _allChannels.length;
-                    _playChannelAt(prev);
-                  },
-            icon:
-                const Icon(Icons.skip_previous_rounded, color: Colors.white70),
-          ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            onPressed: _allChannels.isEmpty
-                ? null
-                : () {
-                    final next =
-                        (_activeChannelIndex + 1) % _allChannels.length;
-                    _playChannelAt(next);
-                  },
-            icon: const Icon(Icons.skip_next_rounded, color: Colors.white70),
-          ),
-          const SizedBox(width: 4),
-          OutlinedButton.icon(
-            onPressed: _toggleFullscreen,
-            style: OutlinedButton.styleFrom(
-              foregroundColor: Colors.white,
-              side: const BorderSide(color: Colors.white24),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              minimumSize: const Size(0, 32),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-            icon: const Icon(Icons.fullscreen_rounded, size: 16),
-            label: const Text(
-              'เต็มจอ',
-              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
-            ),
-          ),
-        ],
+      child: SelectableText(
+        'Name: ${currentChannel.name}\n'
+        'Group: ${currentChannel.group ?? "-"}\n'
+        'URL: ${currentChannel.url}\n'
+        'Headers: $_lastHeaders\n'
+        'Initialized: ${ctrl?.value.isInitialized ?? false} | '
+        'Buffering: ${ctrl?.value.isBuffering ?? false} | '
+        'Size: ${size?.width.toInt() ?? 0}x${size?.height.toInt() ?? 0}',
+        style: const TextStyle(color: Colors.white70, fontSize: 11),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final _TvChannelEntry? activeChannel =
-        _allChannels.isNotEmpty && _activeChannelIndex < _allChannels.length
-            ? _allChannels[_activeChannelIndex]
-            : null;
+    final currentChannel =
+        _allChannels.isNotEmpty ? _allChannels[_currentIndex] : null;
+    final filtered = _filteredChannels;
 
     if (_isFullscreen) {
       return Scaffold(
         backgroundColor: Colors.black,
-        body: _buildPlayerSection(activeChannel),
+        body: SizedBox.expand(child: _buildPlayerBox(currentChannel)),
       );
     }
 
-    final filtered = _filteredChannels;
-
-    return Container(
-      color: const Color(0xFF0D0F12),
-      child: Column(
+    return Scaffold(
+      backgroundColor: const Color(0xFF0E0E10),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF141417),
+        foregroundColor: Colors.white,
+        title: Text(
+          currentChannel?.name ?? widget.title ?? 'ดูทีวีสด',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        actions: [
+          IconButton(
+            onPressed: () => setState(() => _showDebugBox = !_showDebugBox),
+            icon: Icon(
+              Icons.bug_report_outlined,
+              color: _showDebugBox ? Colors.amber : Colors.white70,
+            ),
+            tooltip: 'ข้อมูลสตรีมและ Header',
+          ),
+          IconButton(
+            onPressed: () => _playChannelAt(_currentIndex),
+            icon: const Icon(Icons.refresh),
+            tooltip: 'รีโหลดช่อง',
+          ),
+        ],
+      ),
+      body: Column(
         children: [
-          SafeArea(
-            bottom: false,
-            child: _buildPlayerSection(activeChannel),
+          AspectRatio(
+            aspectRatio: 16 / 9,
+            child: _buildPlayerBox(currentChannel),
           ),
-          _buildActiveChannelBanner(activeChannel),
+          _buildDebugPanel(currentChannel),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Container(
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF16181C),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: Colors.white12),
-                    ),
-                    child: TextField(
-                      controller: _searchController,
-                      onChanged: (val) => setState(() => _searchQuery = val),
-                      style: const TextStyle(color: Colors.white, fontSize: 13),
-                      decoration: InputDecoration(
-                        hintText:
-                            'ค้นหาจาก ${_allChannels.length} ช่อง (เช่น ช่อง 3, ไทยลีก...)',
-                        hintStyle: const TextStyle(
-                          color: Colors.white38,
-                          fontSize: 12,
-                        ),
-                        prefixIcon: const Icon(
-                          Icons.search_rounded,
-                          color: Colors.white54,
-                          size: 18,
-                        ),
-                        suffixIcon: _searchQuery.isNotEmpty
-                            ? IconButton(
-                                icon: const Icon(
-                                  Icons.close_rounded,
-                                  color: Colors.white54,
-                                  size: 16,
-                                ),
-                                onPressed: () {
-                                  _searchController.clear();
-                                  setState(() => _searchQuery = '');
-                                },
-                              )
-                            : null,
-                        border: InputBorder.none,
-                        contentPadding:
-                            const EdgeInsets.symmetric(vertical: 10),
-                      ),
-                    ),
-                  ),
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+            child: TextField(
+              controller: _searchController,
+              style: const TextStyle(color: Colors.white, fontSize: 14),
+              decoration: InputDecoration(
+                hintText: 'ค้นหาชื่อช่องหรือหมวดหมู่...',
+                hintStyle: const TextStyle(color: Colors.white38),
+                prefixIcon: const Icon(Icons.search, color: Colors.white54),
+                suffixIcon: _searchQuery.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.clear, color: Colors.white54),
+                        onPressed: () {
+                          _searchController.clear();
+                          setState(() => _searchQuery = '');
+                        },
+                      )
+                    : null,
+                filled: true,
+                fillColor: const Color(0xFF1C1C21),
+                contentPadding: const EdgeInsets.symmetric(vertical: 0),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide.none,
                 ),
-                const SizedBox(width: 8),
-                InkWell(
-                  onTap: () => setState(() => _onlyHd = !_onlyHd),
-                  borderRadius: BorderRadius.circular(999),
-                  child: Container(
-                    height: 36,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    decoration: BoxDecoration(
-                      color: _onlyHd
-                          ? const Color(0xFF1B3A26)
-                          : const Color(0xFF16181C),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: _onlyHd
-                            ? Colors.greenAccent.withValues(alpha: 0.6)
-                            : Colors.white12,
-                      ),
-                    ),
-                    alignment: Alignment.center,
-                    child: const Text(
-                      '● ตรง HD',
-                      style: TextStyle(
-                        color: Colors.greenAccent,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+              ),
+              onChanged: (val) => setState(() => _searchQuery = val),
             ),
           ),
-          SizedBox(
-            height: 44,
-            child: ListView.separated(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-              scrollDirection: Axis.horizontal,
-              itemCount: _filterTabs.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
-              itemBuilder: (context, idx) {
-                final tab = _filterTabs[idx];
-                final count = _countForFilter(tab);
-                final selected = _selectedFilter == tab;
-                return InkWell(
-                  onTap: () => setState(() => _selectedFilter = tab),
-                  borderRadius: BorderRadius.circular(999),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    decoration: BoxDecoration(
-                      color: selected ? Colors.white : const Color(0xFF16181C),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: selected ? Colors.white : Colors.white12,
-                      ),
+          if (_groups.length > 1)
+            SizedBox(
+              height: 40,
+              child: ListView.separated(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                scrollDirection: Axis.horizontal,
+                itemCount: _groups.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (context, i) {
+                  final grp = _groups[i];
+                  final selected = grp == _selectedGroup;
+                  return ChoiceChip(
+                    label: Text(grp),
+                    selected: selected,
+                    selectedColor: Colors.amber,
+                    backgroundColor: const Color(0xFF1C1C21),
+                    labelStyle: TextStyle(
+                      color: selected ? Colors.black : Colors.white70,
+                      fontWeight:
+                          selected ? FontWeight.bold : FontWeight.normal,
+                      fontSize: 12,
                     ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      '$tab ($count)',
-                      style: TextStyle(
-                        color: selected ? Colors.black : Colors.white70,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                );
-              },
+                    onSelected: (_) => setState(() => _selectedGroup = grp),
+                  );
+                },
+              ),
             ),
-          ),
+          const SizedBox(height: 6),
           Expanded(
             child: filtered.isEmpty
                 ? const Center(
                     child: Text(
-                      'ไม่พบช่องสตรีมมิ่งที่ค้นหา',
-                      style: TextStyle(color: Colors.white54, fontSize: 13),
+                      'ไม่พบช่องที่ตรงกับคำค้นหาหรือหมวดหมู่',
+                      style: TextStyle(color: Colors.white54),
                     ),
                   )
                 : ListView.separated(
-                    controller: _listScrollController,
-                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 84),
                     itemCount: filtered.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 8),
-                    itemBuilder: (context, i) {
-                      final ch = filtered[i];
-                      final isCurrent = ch.index == _activeChannelIndex;
+                    separatorBuilder: (_, __) =>
+                        const Divider(height: 1, color: Colors.white10),
+                    itemBuilder: (context, idx) {
+                      final item = filtered[idx];
+                      final actualIndex = _allChannels.indexOf(item);
+                      final isCurrent = actualIndex == _currentIndex;
 
-                      return InkWell(
-                        onTap: () => _playChannelAt(ch.index),
-                        borderRadius: BorderRadius.circular(14),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          decoration: BoxDecoration(
-                            color: isCurrent
-                                ? const Color(0xFF1D1416)
-                                : const Color(0xFF16181C),
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: isCurrent
-                                  ? const Color(0xFFE53935)
-                                  : Colors.white10,
-                              width: isCurrent ? 1.4 : 1,
+                      return ListTile(
+                        selected: isCurrent,
+                        selectedTileColor: Colors.white10,
+                        leading: CircleAvatar(
+                          backgroundColor:
+                              isCurrent ? Colors.amber : Colors.white12,
+                          foregroundColor:
+                              isCurrent ? Colors.black : Colors.white,
+                          child: Text(
+                            '${actualIndex + 1}',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12,
                             ),
                           ),
-                          child: Row(
-                            children: [
-                              SizedBox(
-                                width: 24,
-                                child: Text(
-                                  ch.indexLabel,
-                                  style: TextStyle(
-                                    color: isCurrent
-                                        ? const Color(0xFFE53935)
-                                        : Colors.white38,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ),
-                              _buildChannelLogo(ch.image, size: 42),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Flexible(
-                                          child: Text(
-                                            ch.name,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 14,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Text(
-                                          ch.resolutionBadge,
-                                          style: const TextStyle(
-                                            color: Colors.white60,
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      '● ${ch.info}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: isCurrent
-                                            ? const Color(0xFFE53935)
-                                            : Colors.white54,
-                                        fontSize: 11,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              isCurrent
-                                  ? const Icon(
-                                      Icons.graphic_eq_rounded,
-                                      color: Color(0xFFE53935),
-                                      size: 20,
-                                    )
-                                  : Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                        vertical: 6,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFF22252B),
-                                        borderRadius: BorderRadius.circular(10),
-                                        border:
-                                            Border.all(color: Colors.white12),
-                                      ),
-                                      child: const Text(
-                                        'ดูสด',
-                                        style: TextStyle(
-                                          color: Colors.white70,
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                    ),
-                            ],
+                        ),
+                        title: Text(
+                          item.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: isCurrent ? Colors.amber : Colors.white,
+                            fontWeight:
+                                isCurrent ? FontWeight.bold : FontWeight.normal,
                           ),
                         ),
+                        subtitle: Text(
+                          '${item.group ?? "ทั่วไป"} • ${item.url}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white54,
+                            fontSize: 11,
+                          ),
+                        ),
+                        trailing: isCurrent
+                            ? const Icon(Icons.graphic_eq, color: Colors.amber)
+                            : const Icon(
+                                Icons.play_arrow_rounded,
+                                color: Colors.white38,
+                              ),
+                        onTap: () => _playChannelAt(actualIndex),
                       );
                     },
                   ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _CircleControlButton extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback onTap;
+
+  const _CircleControlButton({
+    required this.icon,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(20),
+      child: Container(
+        padding: const EdgeInsets.all(6),
+        decoration: const BoxDecoration(
+          color: Colors.black54,
+          shape: BoxShape.circle,
+        ),
+        child: Icon(icon, color: Colors.white, size: 18),
       ),
     );
   }
