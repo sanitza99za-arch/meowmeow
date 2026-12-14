@@ -167,7 +167,7 @@ class _TvStreamingViewState extends State<TvStreamingView> {
     _controlsHideTimer?.cancel();
     if (!_showOverlayControls || _showFullscreenChannelDrawer) return;
     _controlsHideTimer = Timer(_autoHideDelay, () {
-      if (mounted && !_showFullscreenChannelDrawer) {
+      if (mounted && !_showFullscreenChannelDrawer && _showOverlayControls) {
         setState(() {
           _showOverlayControls = false;
         });
@@ -689,330 +689,331 @@ class _TvStreamingViewState extends State<TvStreamingView> {
                 GestureDetector(
                   behavior: HitTestBehavior.translucent,
                   onTap: _toggleOverlayControls,
-                  child: AnimatedOpacity(
-                    opacity: _showOverlayControls ? 1.0 : 0.0,
-                    duration: const Duration(milliseconds: 220),
-                    child: IgnorePointer(
-                      ignoring: !_showOverlayControls,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          Positioned(
-                            top: 8,
-                            left: 10,
-                            right: 10,
-                            child: Row(
-                              children: [
-                                if (_isFullscreen)
-                                  InkWell(
-                                    onTap: _toggleFullscreen,
-                                    borderRadius: BorderRadius.circular(999),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 9,
-                                        vertical: 5,
+                  child: _showOverlayControls
+                      ? Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Positioned(
+                              top: 8,
+                              left: 10,
+                              right: 10,
+                              child: Row(
+                                children: [
+                                  if (_isFullscreen)
+                                    InkWell(
+                                      onTap: _toggleFullscreen,
+                                      borderRadius: BorderRadius.circular(999),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 9,
+                                          vertical: 5,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: Colors.black
+                                              .withValues(alpha: 0.65),
+                                          borderRadius:
+                                              BorderRadius.circular(999),
+                                          border: Border.all(
+                                              color: Colors.white24),
+                                        ),
+                                        child: const Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              Icons.arrow_back_rounded,
+                                              color: Colors.white,
+                                              size: 16,
+                                            ),
+                                            SizedBox(width: 4),
+                                            Text(
+                                              'ออกเต็มจอ',
+                                              style: TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
+                                    )
+                                  else if (widget.onBackToHome != null)
+                                    InkWell(
+                                      onTap: widget.onBackToHome,
+                                      borderRadius: BorderRadius.circular(999),
+                                      child: Container(
+                                        padding: const EdgeInsets.all(6),
+                                        decoration: BoxDecoration(
+                                          color: Colors.black
+                                              .withValues(alpha: 0.55),
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: const Icon(
+                                          Icons.arrow_back_rounded,
+                                          color: Colors.white,
+                                          size: 18,
+                                        ),
+                                      ),
+                                    ),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFE53935),
+                                      borderRadius: BorderRadius.circular(5),
+                                    ),
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(Icons.circle,
+                                            size: 6, color: Colors.white),
+                                        SizedBox(width: 4),
+                                        Text(
+                                          'LIVE',
+                                          style: TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      activeChannel?.name ??
+                                          'กำลังเตรียมช่องทีวี',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.bold,
+                                        shadows: [
+                                          Shadow(
+                                              color: Colors.black,
+                                              blurRadius: 6)
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  if (!_isFullscreen &&
+                                      activeChannel != null) ...[
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 7, vertical: 3),
                                       decoration: BoxDecoration(
                                         color: Colors.black
                                             .withValues(alpha: 0.65),
                                         borderRadius:
                                             BorderRadius.circular(999),
-                                        border:
-                                            Border.all(color: Colors.white24),
+                                        border: Border.all(
+                                          color: Colors.greenAccent
+                                              .withValues(alpha: 0.5),
+                                        ),
                                       ),
-                                      child: const Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            Icons.arrow_back_rounded,
-                                            color: Colors.white,
-                                            size: 16,
-                                          ),
-                                          SizedBox(width: 4),
-                                          Text(
-                                            'ออกเต็มจอ',
-                                            style: TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
-                                        ],
+                                      child: const Text(
+                                        '● ตรง HD',
+                                        style: TextStyle(
+                                          color: Colors.greenAccent,
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.bold,
+                                        ),
                                       ),
                                     ),
-                                  )
-                                else if (widget.onBackToHome != null)
-                                  InkWell(
-                                    onTap: widget.onBackToHome,
-                                    borderRadius: BorderRadius.circular(999),
-                                    child: Container(
-                                      padding: const EdgeInsets.all(6),
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 7, vertical: 3),
                                       decoration: BoxDecoration(
                                         color: Colors.black
-                                            .withValues(alpha: 0.55),
-                                        shape: BoxShape.circle,
+                                            .withValues(alpha: 0.65),
+                                        borderRadius:
+                                            BorderRadius.circular(999),
                                       ),
-                                      child: const Icon(
-                                        Icons.arrow_back_rounded,
-                                        color: Colors.white,
-                                        size: 18,
-                                      ),
-                                    ),
-                                  ),
-                                const SizedBox(width: 8),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 8, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFE53935),
-                                    borderRadius: BorderRadius.circular(5),
-                                  ),
-                                  child: const Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(Icons.circle,
-                                          size: 6, color: Colors.white),
-                                      SizedBox(width: 4),
-                                      Text(
-                                        'LIVE',
-                                        style: TextStyle(
+                                      child: Text(
+                                        activeChannel.resolutionBadge,
+                                        style: const TextStyle(
                                           color: Colors.white,
                                           fontSize: 10,
                                           fontWeight: FontWeight.bold,
                                         ),
                                       ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    activeChannel?.name ??
-                                        'กำลังเตรียมช่องทีวี',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            Center(
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    onPressed: _allChannels.isEmpty
+                                        ? null
+                                        : () {
+                                            final prev = (_activeChannelIndex -
+                                                    1 +
+                                                    _allChannels.length) %
+                                                _allChannels.length;
+                                            _playChannelAt(prev);
+                                          },
+                                    icon: const Icon(
+                                      Icons.skip_previous_rounded,
                                       color: Colors.white,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.bold,
-                                      shadows: [
-                                        Shadow(
-                                            color: Colors.black, blurRadius: 6)
-                                      ],
+                                      size: 32,
                                     ),
                                   ),
-                                ),
-                                if (!_isFullscreen &&
-                                    activeChannel != null) ...[
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 7, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color:
-                                          Colors.black.withValues(alpha: 0.65),
-                                      borderRadius: BorderRadius.circular(999),
-                                      border: Border.all(
-                                        color: Colors.greenAccent
-                                            .withValues(alpha: 0.5),
+                                  const SizedBox(width: 14),
+                                  InkWell(
+                                    onTap: _togglePlayOrPause,
+                                    borderRadius: BorderRadius.circular(999),
+                                    child: Container(
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: Colors.black
+                                            .withValues(alpha: 0.6),
+                                        shape: BoxShape.circle,
                                       ),
-                                    ),
-                                    child: const Text(
-                                      '● ตรง HD',
-                                      style: TextStyle(
-                                        color: Colors.greenAccent,
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 7, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color:
-                                          Colors.black.withValues(alpha: 0.65),
-                                      borderRadius: BorderRadius.circular(999),
-                                    ),
-                                    child: Text(
-                                      activeChannel.resolutionBadge,
-                                      style: const TextStyle(
+                                      child: Icon(
+                                        _isPlaying
+                                            ? Icons.pause_rounded
+                                            : Icons.play_arrow_rounded,
                                         color: Colors.white,
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold,
+                                        size: 30,
                                       ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 14),
+                                  IconButton(
+                                    onPressed: _allChannels.isEmpty
+                                        ? null
+                                        : () {
+                                            final next = (_activeChannelIndex +
+                                                    1) %
+                                                _allChannels.length;
+                                            _playChannelAt(next);
+                                          },
+                                    icon: const Icon(
+                                      Icons.skip_next_rounded,
+                                      color: Colors.white,
+                                      size: 32,
                                     ),
                                   ),
                                 ],
-                              ],
+                              ),
                             ),
-                          ),
-                          Center(
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                IconButton(
-                                  onPressed: _allChannels.isEmpty
-                                      ? null
-                                      : () {
-                                          final prev = (_activeChannelIndex -
-                                                  1 +
-                                                  _allChannels.length) %
-                                              _allChannels.length;
-                                          _playChannelAt(prev);
-                                        },
-                                  icon: const Icon(
-                                    Icons.skip_previous_rounded,
-                                    color: Colors.white,
-                                    size: 32,
-                                  ),
-                                ),
-                                const SizedBox(width: 14),
-                                InkWell(
-                                  onTap: _togglePlayOrPause,
-                                  borderRadius: BorderRadius.circular(999),
-                                  child: Container(
-                                    padding: const EdgeInsets.all(10),
-                                    decoration: BoxDecoration(
-                                      color:
-                                          Colors.black.withValues(alpha: 0.6),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: Icon(
-                                      _isPlaying
-                                          ? Icons.pause_rounded
-                                          : Icons.play_arrow_rounded,
-                                      color: Colors.white,
-                                      size: 30,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 14),
-                                IconButton(
-                                  onPressed: _allChannels.isEmpty
-                                      ? null
-                                      : () {
-                                          final next =
-                                              (_activeChannelIndex + 1) %
-                                                  _allChannels.length;
-                                          _playChannelAt(next);
-                                        },
-                                  icon: const Icon(
-                                    Icons.skip_next_rounded,
-                                    color: Colors.white,
-                                    size: 32,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Positioned(
-                            bottom: 8,
-                            left: 12,
-                            right: 52,
-                            child: Row(
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    activeChannel != null
-                                        ? '● ${activeChannel.name} • เรียลไทม์'
-                                        : '● เรียลไทม์',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      shadows: [
-                                        Shadow(
-                                            color: Colors.black, blurRadius: 6)
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                if (_isFullscreen) ...[
-                                  const SizedBox(width: 10),
-                                  InkWell(
-                                    onTap: () {
-                                      final nextDrawer =
-                                          !_showFullscreenChannelDrawer;
-                                      setState(() {
-                                        _showFullscreenChannelDrawer =
-                                            nextDrawer;
-                                        _showOverlayControls = true;
-                                      });
-                                      if (nextDrawer) {
-                                        _controlsHideTimer?.cancel();
-                                      } else {
-                                        _resetControlsHideTimer();
-                                      }
-                                    },
-                                    borderRadius: BorderRadius.circular(8),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 9,
-                                        vertical: 4,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: _showFullscreenChannelDrawer
-                                            ? const Color(0xFFE53935)
-                                            : Colors.black
-                                                .withValues(alpha: 0.65),
-                                        borderRadius: BorderRadius.circular(8),
-                                        border:
-                                            Border.all(color: Colors.white24),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          const Icon(
-                                            Icons.format_list_bulleted_rounded,
-                                            color: Colors.white,
-                                            size: 14,
-                                          ),
-                                          const SizedBox(width: 5),
-                                          Text(
-                                            'ช่องสด (${_allChannels.length})',
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 10.5,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
+                            Positioned(
+                              bottom: 8,
+                              left: 12,
+                              right: 52,
+                              child: Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      activeChannel != null
+                                          ? '● ${activeChannel.name} • เรียลไทม์'
+                                          : '● เรียลไทม์',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        shadows: [
+                                          Shadow(
+                                              color: Colors.black,
+                                              blurRadius: 6)
                                         ],
                                       ),
                                     ),
                                   ),
+                                  if (_isFullscreen) ...[
+                                    const SizedBox(width: 10),
+                                    InkWell(
+                                      onTap: () {
+                                        final nextDrawer =
+                                            !_showFullscreenChannelDrawer;
+                                        setState(() {
+                                          _showFullscreenChannelDrawer =
+                                              nextDrawer;
+                                          _showOverlayControls = true;
+                                        });
+                                        if (nextDrawer) {
+                                          _controlsHideTimer?.cancel();
+                                        } else {
+                                          _resetControlsHideTimer();
+                                        }
+                                      },
+                                      borderRadius: BorderRadius.circular(8),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 9,
+                                          vertical: 4,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: _showFullscreenChannelDrawer
+                                              ? const Color(0xFFE53935)
+                                              : Colors.black
+                                                  .withValues(alpha: 0.65),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          border: Border.all(
+                                              color: Colors.white24),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(
+                                              Icons
+                                                  .format_list_bulleted_rounded,
+                                              color: Colors.white,
+                                              size: 14,
+                                            ),
+                                            const SizedBox(width: 5),
+                                            Text(
+                                              'ช่องสด (${_allChannels.length})',
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ],
-                              ],
+                              ),
                             ),
-                          ),
-                          Positioned(
-                            bottom: 6,
-                            right: 8,
-                            child: InkWell(
-                              onTap: _toggleFullscreen,
-                              borderRadius: BorderRadius.circular(6),
-                              child: Container(
-                                padding: const EdgeInsets.all(5),
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.6),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Icon(
-                                  _isFullscreen
-                                      ? Icons.fullscreen_exit_rounded
-                                      : Icons.fullscreen_rounded,
-                                  color: Colors.white,
-                                  size: 20,
+                            Positioned(
+                              bottom: 6,
+                              right: 8,
+                              child: InkWell(
+                                onTap: _toggleFullscreen,
+                                borderRadius: BorderRadius.circular(6),
+                                child: Container(
+                                  padding: const EdgeInsets.all(5),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.6),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Icon(
+                                    _isFullscreen
+                                        ? Icons.fullscreen_exit_rounded
+                                        : Icons.fullscreen_rounded,
+                                    color: Colors.white,
+                                    size: 20,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+                          ],
+                        )
+                      : const SizedBox.expand(),
                 ),
               ],
             ),
