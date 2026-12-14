@@ -96,6 +96,7 @@ class _TvStreamingViewState extends State<TvStreamingView> {
   StreamSubscription<bool>? _playingSub;
   StreamSubscription<bool>? _bufferingSub;
   StreamSubscription<String>? _errorSub;
+  StreamSubscription<PlayerLog>? _logSub;
 
   static const Duration _autoHideDelay = Duration(seconds: 4);
 
@@ -139,10 +140,17 @@ class _TvStreamingViewState extends State<TvStreamingView> {
 
     _errorSub = _player.stream.error.listen((err) {
       if (mounted && err.trim().isNotEmpty) {
-        debugPrint('TV Stream Error: $err');
+        debugPrint('TV Stream Error Detail: $err');
         setState(() {
-          _playerError = 'สตรีมช่องนี้ขัดข้องชั่วคราว';
+          _playerError = err.trim();
         });
+      }
+    });
+
+    _logSub = _player.stream.log.listen((entry) {
+      if (entry.level == PlayerLogLevel.error ||
+          entry.level == PlayerLogLevel.warn) {
+        debugPrint('TV MPV [${entry.level.name}] ${entry.prefix}: ${entry.text}');
       }
     });
 
@@ -182,6 +190,7 @@ class _TvStreamingViewState extends State<TvStreamingView> {
     _playingSub?.cancel();
     _bufferingSub?.cancel();
     _errorSub?.cancel();
+    _logSub?.cancel();
     _searchController.dispose();
     _listScrollController.dispose();
     if (_isFullscreen) {
@@ -331,6 +340,9 @@ class _TvStreamingViewState extends State<TvStreamingView> {
     if (index < 0 || index >= _allChannels.length) return;
     final channel = _allChannels[index];
 
+    debugPrint('TV Play URL: ${channel.url}');
+    debugPrint('TV Play Headers: ${channel.headers}');
+
     setState(() {
       _activeChannelIndex = index;
       _playerError = null;
@@ -355,7 +367,7 @@ class _TvStreamingViewState extends State<TvStreamingView> {
       if (mounted) {
         setState(() {
           _isBuffering = false;
-          _playerError = 'ไม่สามารถเปิดสตรีมช่องนี้ได้';
+          _playerError = e.toString();
         });
       }
     }
