@@ -119,6 +119,10 @@ class TvStreamingView extends StatefulWidget {
   final List<dynamic>? channels;
   final int initialIndex;
   final String? title;
+  final dynamic theme;
+  final FutureOr<void> Function()? onRefresh;
+  final ValueChanged<bool>? onFullscreenChanged;
+  final VoidCallback? onBackToHome;
 
   const TvStreamingView({
     super.key,
@@ -126,6 +130,10 @@ class TvStreamingView extends StatefulWidget {
     this.channels,
     this.initialIndex = 0,
     this.title,
+    this.theme,
+    this.onRefresh,
+    this.onFullscreenChanged,
+    this.onBackToHome,
   });
 
   @override
@@ -221,11 +229,14 @@ class _TvStreamingViewState extends State<TvStreamingView> {
   }
 
   void _toggleFullscreen() {
+    final nextFullscreen = !_isFullscreen;
     setState(() {
-      _isFullscreen = !_isFullscreen;
+      _isFullscreen = nextFullscreen;
       _showControls = true;
     });
-    if (_isFullscreen) {
+    widget.onFullscreenChanged?.call(nextFullscreen);
+
+    if (nextFullscreen) {
       _enterFullscreenSystemChrome();
       _scheduleHideControls();
     } else {
@@ -241,6 +252,27 @@ class _TvStreamingViewState extends State<TvStreamingView> {
         setState(() => _showControls = false);
       }
     });
+  }
+
+  Future<void> _handleRefreshAction() async {
+    if (widget.onRefresh != null) {
+      await widget.onRefresh!();
+    }
+    if (_allChannels.isNotEmpty) {
+      await _playChannelAt(_currentIndex);
+    }
+  }
+
+  void _handleBackAction() {
+    if (_isFullscreen) {
+      _toggleFullscreen();
+      return;
+    }
+    if (widget.onBackToHome != null) {
+      widget.onBackToHome!();
+    } else if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
   }
 
   Future<void> _disposeController() async {
@@ -454,7 +486,7 @@ class _TvStreamingViewState extends State<TvStreamingView> {
                       ],
                       const SizedBox(height: 12),
                       ElevatedButton.icon(
-                        onPressed: () => _playChannelAt(_currentIndex),
+                        onPressed: _handleRefreshAction,
                         icon: const Icon(Icons.refresh),
                         label: const Text('ลองใหม่อีกครั้ง'),
                       ),
@@ -499,7 +531,7 @@ class _TvStreamingViewState extends State<TvStreamingView> {
                     const SizedBox(width: 6),
                     _CircleControlButton(
                       icon: Icons.refresh,
-                      onTap: () => _playChannelAt(_currentIndex),
+                      onTap: _handleRefreshAction,
                     ),
                   ],
                 ),
@@ -616,6 +648,11 @@ class _TvStreamingViewState extends State<TvStreamingView> {
       appBar: AppBar(
         backgroundColor: const Color(0xFF141417),
         foregroundColor: Colors.white,
+        leading: IconButton(
+          onPressed: _handleBackAction,
+          icon: const Icon(Icons.arrow_back),
+          tooltip: 'กลับหน้าหลัก',
+        ),
         title: Text(
           currentChannel?.name ?? widget.title ?? 'ดูทีวีสด',
           maxLines: 1,
@@ -631,7 +668,7 @@ class _TvStreamingViewState extends State<TvStreamingView> {
             tooltip: 'ข้อมูลสตรีมและ Header',
           ),
           IconButton(
-            onPressed: () => _playChannelAt(_currentIndex),
+            onPressed: _handleRefreshAction,
             icon: const Icon(Icons.refresh),
             tooltip: 'รีโหลดช่อง',
           ),
