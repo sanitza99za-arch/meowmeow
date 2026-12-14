@@ -115,13 +115,15 @@ class TvChannelItem {
 }
 
 class TvStreamingView extends StatefulWidget {
-  final List<dynamic> channels;
+  final List<dynamic>? items;
+  final List<dynamic>? channels;
   final int initialIndex;
   final String? title;
 
   const TvStreamingView({
     super.key,
-    required this.channels,
+    this.items,
+    this.channels,
     this.initialIndex = 0,
     this.title,
   });
@@ -155,8 +157,8 @@ class _TvStreamingViewState extends State<TvStreamingView> {
 
   List<TvChannelItem> get _filteredChannels {
     return _allChannels.where((item) {
-      final matchGroup =
-          _selectedGroup == 'ทั้งหมด' || (item.group ?? 'ทั่วไป') == _selectedGroup;
+      final matchGroup = _selectedGroup == 'ทั้งหมด' ||
+          (item.group ?? 'ทั่วไป') == _selectedGroup;
       final q = _searchQuery.trim().toLowerCase();
       final matchQuery = q.isEmpty ||
           item.name.toLowerCase().contains(q) ||
@@ -168,7 +170,8 @@ class _TvStreamingViewState extends State<TvStreamingView> {
   @override
   void initState() {
     super.initState();
-    _allChannels = widget.channels
+    final rawList = widget.items ?? widget.channels ?? const <dynamic>[];
+    _allChannels = rawList
         .map(TvChannelItem.fromDynamic)
         .where((e) => e.url.isNotEmpty)
         .toList();
@@ -401,8 +404,9 @@ class _TvStreamingViewState extends State<TvStreamingView> {
             if (isReady && _errorMessage == null)
               Center(
                 child: AspectRatio(
-                  aspectRatio:
-                      ctrl.value.aspectRatio > 0 ? ctrl.value.aspectRatio : 16 / 9,
+                  aspectRatio: ctrl.value.aspectRatio > 0
+                      ? ctrl.value.aspectRatio
+                      : 16 / 9,
                   child: VideoPlayer(ctrl),
                 ),
               ),
@@ -434,7 +438,8 @@ class _TvStreamingViewState extends State<TvStreamingView> {
                       Text(
                         _errorMessage!,
                         textAlign: TextAlign.center,
-                        style: const TextStyle(color: Colors.white, fontSize: 13),
+                        style: const TextStyle(
+                            color: Colors.white, fontSize: 13),
                       ),
                       if (currentChannel != null) ...[
                         const SizedBox(height: 8),
@@ -504,7 +509,8 @@ class _TvStreamingViewState extends State<TvStreamingView> {
                 right: 12,
                 bottom: 8,
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   decoration: BoxDecoration(
                     color: Colors.black54,
                     borderRadius: BorderRadius.circular(12),
