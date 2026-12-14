@@ -29,8 +29,7 @@ class FallbackMediaKitPlayer {
     final platformPlayer = player.platform;
     if (platformPlayer is NativePlayer) {
       try {
-        await platformPlayer.setProperty('video-sync', 'display-resample');
-        await platformPlayer.setProperty('audio-buffer', '0.5');
+        await platformPlayer.setProperty('video-sync', 'audio');
         await platformPlayer.setProperty('demuxer-readahead-secs', '10');
       } catch (e) {
         debugPrint('FallbackMediaKitPlayer mpv property warning: $e');
