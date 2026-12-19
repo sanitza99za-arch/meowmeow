@@ -65,6 +65,11 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   static const Duration _controlsAutoHideDelay = Duration(seconds: 4);
   static const int _countdownStartSeconds = 5;
 
+  // เติมโดเมนหรือคำที่ต้องบังคับผ่าน LocalDohProxy ตั้งแต่ต้น (ถ้าต้องการ)
+  static const List<String> _proxyHostKeywords = <String>[
+    // 'example-blocked-cdn.com',
+  ];
+
   VideoPlayerController? _controller;
   final FallbackMediaKitPlayer _fallbackPlayer = FallbackMediaKitPlayer();
   final VideoWatchHistoryHelper _historyHelper = VideoWatchHistoryHelper();
@@ -87,6 +92,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   bool _primaryListenerAttached = false;
   int _targetPositionMillis = 0;
   double _currentVolume = 1.0;
+
+  bool _forceProxyForCurrentUrl = false;
+  bool _proxyAttemptedForCurrentUrl = false;
+  String? _lastTrackedUrl;
 
   bool _isInitialized = false;
   bool _showControls = true;
@@ -131,7 +140,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   @override
   void initState() {
     super.initState();
-    _activeVideoUrl = widget.videoUrl;
+    _activeVideoUrl = widget.videoUrl.trim();
+    _lastTrackedUrl = _activeVideoUrl;
     _activeHeaders = widget.headers;
     _activeTitle = widget.movieTitle ?? 'meowseries';
     _activeImageUrl = widget.imageUrl ?? '';
@@ -272,6 +282,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     await _disposePlayers();
 
     final station = _episodesList[index];
+    final nextUrl = station.url.trim();
     final nextHeaders = <String, String>{
       if (station.referer.trim().isNotEmpty) 'Referer': station.referer.trim(),
       if (station.userAgent.trim().isNotEmpty)
@@ -286,7 +297,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
       _autoNextCancelledForCurrentEp = false;
       _autoNextSecondsLeft = null;
       _activeEpisodeIndex = index;
-      _activeVideoUrl = station.url;
+      _activeVideoUrl = nextUrl;
+      _lastTrackedUrl = nextUrl;
+      _forceProxyForCurrentUrl = false;
+      _proxyAttemptedForCurrentUrl = false;
       _activeHeaders = nextHeaders.isEmpty ? widget.headers : nextHeaders;
       _activeTitle = _formatEpisodeTitle(station, index);
       _activeImageUrl = station.image.trim().isNotEmpty
@@ -496,25 +510,77 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     });
   }
 
-  Future<String> _preparePlaybackUrl(String rawUrl) async {
-    if (kIsWeb) return rawUrl;
-    final uri = Uri.tryParse(rawUrl);
+  bool _shouldUseProxy(String rawUrl) {
+    if (kIsWeb || _proxyHostKeywords.isEmpty) return false;
+    final uri = Uri.tryParse(rawUrl.trim());
     if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
-      return rawUrl;
+      return false;
+    }
+    final host = uri.host.toLowerCase();
+    if (host.isEmpty || host == '127.0.0.1' || host == 'localhost') {
+      return false;
+    }
+    final fullLower = rawUrl.toLowerCase();
+    return _proxyHostKeywords.any(
+      (kw) =>
+          host.contains(kw.toLowerCase()) ||
+          fullLower.contains(kw.toLowerCase()),
+    );
+  }
+
+  Future<String> _preparePlaybackUrl(
+    String rawUrl, {
+    bool forceProxy = false,
+  }) async {
+    final trimmed = rawUrl.trim();
+    if (kIsWeb) return trimmed;
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return trimmed;
     }
     if (uri.host == '127.0.0.1' || uri.host == 'localhost') {
-      return rawUrl;
+      return trimmed;
+    }
+    final useProxy = forceProxy || _forceProxyForCurrentUrl || _shouldUseProxy(trimmed);
+    if (!useProxy) {
+      return trimmed;
     }
     try {
       await _dohProxy.start(port: 0, headers: _activeHeaders);
-      return _dohProxy.buildProxyUrl(rawUrl);
+      return _dohProxy.buildProxyUrl(trimmed);
     } catch (e) {
       debugPrint('⚠️ DOH PROXY START ERROR: $e');
-      return rawUrl;
+      return trimmed;
     }
   }
 
-  Future<void> _switchToFallbackMediaKit() async {
+  Future<bool> _trySingleProxyRetry() async {
+    if (kIsWeb || _proxyAttemptedForCurrentUrl) return false;
+    final uri = Uri.tryParse(_activeVideoUrl.trim());
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return false;
+    }
+    if (uri.host == '127.0.0.1' || uri.host == 'localhost') {
+      return false;
+    }
+
+    _proxyAttemptedForCurrentUrl = true;
+    _forceProxyForCurrentUrl = true;
+    debugPrint('🔁 RETRY ONCE VIA LOCAL DOH PROXY: $_activeVideoUrl');
+
+    await _disposePlayers();
+    if (!mounted) return false;
+
+    setState(() {
+      _useFallbackPlayer = false;
+      _isInitialized = false;
+    });
+
+    await _initVideoPlayer();
+    return _isInitialized;
+  }
+
+  Future<void> _switchToFallbackMediaKit({bool forceProxy = false}) async {
     if (!mounted || _useFallbackPlayer) return;
     _fallbackTimer?.cancel();
 
@@ -535,7 +601,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     });
     await oldController?.dispose();
 
-    final playbackUrl = await _preparePlaybackUrl(_activeVideoUrl);
+    final playbackUrl = await _preparePlaybackUrl(
+      _activeVideoUrl,
+      forceProxy: forceProxy,
+    );
 
     try {
       await _fallbackPlayer.start(
@@ -561,12 +630,52 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     } catch (e) {
       debugPrint('🔥 FALLBACK MEDIA_KIT ERROR: $e');
       if (!mounted) return;
+      if (!forceProxy && !_proxyAttemptedForCurrentUrl) {
+        _proxyAttemptedForCurrentUrl = true;
+        _forceProxyForCurrentUrl = true;
+        final proxyUrl = await _preparePlaybackUrl(_activeVideoUrl, forceProxy: true);
+        if (proxyUrl != _activeVideoUrl) {
+          try {
+            await _fallbackPlayer.dispose();
+            await _fallbackPlayer.start(
+              url: proxyUrl,
+              headers: _activeHeaders,
+              startPosition: resumeMillis > 1000
+                  ? Duration(milliseconds: resumeMillis)
+                  : null,
+              onStateChanged: () {
+                if (mounted) {
+                  setState(() {});
+                  _triggerAutoNextIfNeeded();
+                }
+              },
+            );
+            if (!mounted) return;
+            setState(() {
+              _isInitialized = true;
+              _showControls = true;
+            });
+            widget.onControlsVisibilityChanged?.call(_showControls);
+            _resetControlsHideTimer();
+            _finishRestoreWindow();
+            return;
+          } catch (proxyErr) {
+            debugPrint('🔥 FALLBACK PROXY RETRY ERROR: $proxyErr');
+          }
+        }
+      }
       setState(() => _isInitialized = true);
       _isRestoringPosition = false;
     }
   }
 
   Future<void> _initVideoPlayer() async {
+    if (_lastTrackedUrl != _activeVideoUrl) {
+      _lastTrackedUrl = _activeVideoUrl;
+      _forceProxyForCurrentUrl = false;
+      _proxyAttemptedForCurrentUrl = false;
+    }
+
     _cancelAutoNextCountdown(markCancelled: false);
     _autoNextTriggered = false;
     _autoNextCancelledForCurrentEp = false;
@@ -610,7 +719,11 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     } catch (e) {
       debugPrint('🔥 VIDEO PLAYER INITIALIZE ERROR: $e');
       if (!mounted) return;
-      await _switchToFallbackMediaKit();
+      if (!_forceProxyForCurrentUrl && !_proxyAttemptedForCurrentUrl) {
+        final retried = await _trySingleProxyRetry();
+        if (retried) return;
+      }
+      await _switchToFallbackMediaKit(forceProxy: _forceProxyForCurrentUrl);
     }
   }
 
