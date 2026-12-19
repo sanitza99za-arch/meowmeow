@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'app_theme.dart';
 import 'episode_screen.dart';
 import 'models.dart';
+import 'stream_url_helper.dart';
 import 'video_player_screen.dart';
 import 'watch_history_manager.dart';
 import 'web_video_sniffer.dart';
@@ -328,17 +329,14 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
     final image = _imageOf(targetItem);
 
     final rawUrl = station.url.trim();
-    final lower = rawUrl.toLowerCase();
-    final isDirectStream = lower.contains('.m3u8') || lower.contains('.mp4');
-
-    String finalUrl = rawUrl;
+    var finalUrl = rawUrl;
     final headers = <String, String>{
       if (station.referer.trim().isNotEmpty) 'Referer': station.referer.trim(),
       if (station.userAgent.trim().isNotEmpty)
         'User-Agent': station.userAgent.trim(),
     };
 
-    if (!isDirectStream) {
+    if (StreamUrlHelper.shouldUseWebSniffer(rawUrl)) {
       final sniffed = await WebVideoSnifferScreen.sniff(context, rawUrl);
       if (sniffed == null || !mounted) return;
       finalUrl = sniffed.videoUrl;
@@ -470,6 +468,40 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildBadge(String label, Color bgColor, {Color? textColor}) {
+    final resolvedTextColor = textColor ??
+        (bgColor == Colors.amber.shade700
+            ? Colors.black
+            : widget.theme.textColor);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: resolvedTextColor,
+          fontSize: 11,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPosterFallback() {
+    return Container(
+      color: widget.theme.cardColor,
+      alignment: Alignment.center,
+      child: Icon(
+        Icons.movie_outlined,
+        color: widget.theme.subtitleColor,
+        size: 32,
       ),
     );
   }
@@ -861,40 +893,6 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildBadge(String label, Color bgColor, {Color? textColor}) {
-    final resolvedTextColor = textColor ??
-        (bgColor == Colors.amber.shade700
-            ? Colors.black
-            : widget.theme.textColor);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: bgColor,
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: resolvedTextColor,
-          fontSize: 11,
-          fontWeight: FontWeight.bold,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildPosterFallback() {
-    return Container(
-      color: widget.theme.cardColor,
-      alignment: Alignment.center,
-      child: Icon(
-        Icons.movie_outlined,
-        color: widget.theme.subtitleColor,
-        size: 32,
       ),
     );
   }
