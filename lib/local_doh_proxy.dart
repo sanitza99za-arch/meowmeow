@@ -10,6 +10,7 @@ class LocalDohProxy {
   final Map<String, _CachedIp> _ipCache = {};
   Map<String, String> defaultHeaders = {};
   bool _starting = false;
+  String? lastError;
 
   static const Duration _cacheTtl = Duration(minutes: 5);
   static const List<String> _dohEndpoints = <String>[
@@ -80,29 +81,41 @@ class LocalDohProxy {
   }
 
   Future<String?> _queryDohEndpoint(String endpoint, String host) async {
-    final uri = Uri.parse('$endpoint?name=${Uri.encodeComponent(host)}&type=A');
-    final res = await http.get(
-      uri,
-      headers: const {'Accept': 'application/dns-json'},
-    ).timeout(const Duration(seconds: 4));
-    if (res.statusCode != 200) return null;
+    try {
+      final uri =
+          Uri.parse('$endpoint?name=${Uri.encodeComponent(host)}&type=A');
+      final res = await http.get(
+        uri,
+        headers: const {'Accept': 'application/dns-json'},
+      ).timeout(const Duration(seconds: 4));
+      if (res.statusCode != 200) {
+        lastError = 'DoH $endpoint: HTTP ${res.statusCode}';
+        return null;
+      }
 
-    final data = jsonDecode(res.body);
-    if (data is! Map<String, dynamic>) return null;
-    final answers = data['Answer'] as List<dynamic>?;
-    if (answers == null) return null;
+      final data = jsonDecode(res.body);
+      if (data is! Map<String, dynamic>) {
+        lastError = 'DoH $endpoint: invalid JSON';
+        return null;
+      }
+      final answers = data['Answer'] as List<dynamic>?;
+      if (answers == null) return null;
 
-    for (final item in answers) {
-      if (item is Map<String, dynamic> &&
-          item['type'] == 1 &&
-          item['data'] is String) {
-        final ip = (item['data'] as String).trim();
-        if (InternetAddress.tryParse(ip) != null) {
-          return ip;
+      for (final item in answers) {
+        if (item is Map<String, dynamic> &&
+            item['type'] == 1 &&
+            item['data'] is String) {
+          final ip = (item['data'] as String).trim();
+          if (InternetAddress.tryParse(ip) != null) {
+            return ip;
+          }
         }
       }
+      return null;
+    } catch (e) {
+      lastError = 'DoH $endpoint: $e';
+      return null;
     }
-    return null;
   }
 
   Future<String?> _resolveIp(String host) async {
@@ -114,19 +127,14 @@ class LocalDohProxy {
     }
 
     for (final endpoint in _dohEndpoints) {
-      try {
-        final ip = await _queryDohEndpoint(endpoint, host);
-        if (ip != null) {
-          _ipCache[host] =
-              _CachedIp(ip: ip, expiresAt: DateTime.now().add(_cacheTtl));
-          return ip;
-        }
-      } catch (_) {
-        // ลอง endpoint ถัดไป
+      final ip = await _queryDohEndpoint(endpoint, host);
+      if (ip != null) {
+        _ipCache[host] =
+            _CachedIp(ip: ip, expiresAt: DateTime.now().add(_cacheTtl));
+        return ip;
       }
     }
 
-    // สำรอง: ให้ระบบลอง resolve เองถ้า DoH เข้าไม่ถึง
     try {
       final addrs = await InternetAddress.lookup(host)
           .timeout(const Duration(seconds: 4));
@@ -139,7 +147,9 @@ class LocalDohProxy {
           return addr.address;
         }
       }
-    } catch (_) {}
+    } catch (e) {
+      lastError = 'Lookup $host: $e';
+    }
 
     return null;
   }
@@ -159,7 +169,8 @@ class LocalDohProxy {
     return IOClient(ioClient);
   }
 
-  bool _looksLikePlaylist(Uri targetUri, String contentType, String bodySample) {
+  bool _looksLikePlaylist(
+      Uri targetUri, String contentType, String bodySample) {
     final path = targetUri.path.toLowerCase();
     final ct = contentType.toLowerCase();
     if (path.endsWith('.m3u8') ||
@@ -241,6 +252,7 @@ class LocalDohProxy {
         upstreamRes = await client.send(upstreamReq);
       } catch (pinnedErr) {
         if (dohIp == null) rethrow;
+        lastError = 'Pinned retry ($pinnedErr) for $targetUri';
         // ignore: avoid_print
         print('PROXY PINNED RETRY: $pinnedErr for $targetUri');
         client.close();
@@ -255,6 +267,9 @@ class LocalDohProxy {
 
       final contentType = upstreamRes.headers['content-type'] ?? '';
       req.response.statusCode = upstreamRes.statusCode;
+      if (upstreamRes.statusCode >= 400) {
+        lastError = 'HTTP ${upstreamRes.statusCode} for $targetUri';
+      }
 
       if (upstreamRes.statusCode == 200 &&
           (targetUri.path.toLowerCase().endsWith('.m3u8') ||
@@ -292,6 +307,7 @@ class LocalDohProxy {
         }
       }
     } catch (e) {
+      lastError = '$e ($targetUri)';
       // ignore: avoid_print
       print('PROXY ERROR: $e for $targetUri');
       if (!responseSent) {
