@@ -95,6 +95,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
 
   bool _forceProxyForCurrentUrl = false;
   bool _proxyAttemptedForCurrentUrl = false;
+  bool _handlingPrimaryError = false;
   String? _lastTrackedUrl;
 
   bool _isInitialized = false;
@@ -301,6 +302,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
       _lastTrackedUrl = nextUrl;
       _forceProxyForCurrentUrl = false;
       _proxyAttemptedForCurrentUrl = false;
+      _handlingPrimaryError = false;
       _activeHeaders = nextHeaders.isEmpty ? widget.headers : nextHeaders;
       _activeTitle = _formatEpisodeTitle(station, index);
       _activeImageUrl = station.image.trim().isNotEmpty
@@ -541,7 +543,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     if (uri.host == '127.0.0.1' || uri.host == 'localhost') {
       return trimmed;
     }
-    final useProxy = forceProxy || _forceProxyForCurrentUrl || _shouldUseProxy(trimmed);
+    final useProxy =
+        forceProxy || _forceProxyForCurrentUrl || _shouldUseProxy(trimmed);
     if (!useProxy) {
       return trimmed;
     }
@@ -577,7 +580,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     });
 
     await _initVideoPlayer();
-    return _isInitialized;
+    return _isInitialized && !(_controller?.value.hasError ?? false);
   }
 
   Future<void> _switchToFallbackMediaKit({bool forceProxy = false}) async {
@@ -633,7 +636,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
       if (!forceProxy && !_proxyAttemptedForCurrentUrl) {
         _proxyAttemptedForCurrentUrl = true;
         _forceProxyForCurrentUrl = true;
-        final proxyUrl = await _preparePlaybackUrl(_activeVideoUrl, forceProxy: true);
+        final proxyUrl =
+            await _preparePlaybackUrl(_activeVideoUrl, forceProxy: true);
         if (proxyUrl != _activeVideoUrl) {
           try {
             await _fallbackPlayer.dispose();
@@ -674,6 +678,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
       _lastTrackedUrl = _activeVideoUrl;
       _forceProxyForCurrentUrl = false;
       _proxyAttemptedForCurrentUrl = false;
+      _handlingPrimaryError = false;
     }
 
     _cancelAutoNextCountdown(markCancelled: false);
@@ -729,6 +734,23 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
 
   void _videoListener() {
     if (!mounted || _useFallbackPlayer) return;
+    final c = _controller;
+    if (c != null && c.value.hasError && !_handlingPrimaryError) {
+      _handlingPrimaryError = true;
+      debugPrint('🔥 VIDEO PLAYER RUNTIME ERROR: ${c.value.errorDescription}');
+      unawaited(() async {
+        try {
+          if (!_forceProxyForCurrentUrl && !_proxyAttemptedForCurrentUrl) {
+            final retried = await _trySingleProxyRetry();
+            if (retried) return;
+          }
+          await _switchToFallbackMediaKit(forceProxy: _forceProxyForCurrentUrl);
+        } finally {
+          _handlingPrimaryError = false;
+        }
+      }());
+      return;
+    }
     if (_hasPrimaryVideoSize()) _fallbackTimer?.cancel();
     setState(() {});
     _triggerAutoNextIfNeeded();
