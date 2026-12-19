@@ -7,9 +7,15 @@ import 'package:http/io_client.dart';
 
 class LocalDohProxy {
   HttpServer? _server;
-  final Map<String, String> _ipCache = {};
+  final Map<String, _CachedIp> _ipCache = {};
   Map<String, String> defaultHeaders = {};
   bool _starting = false;
+
+  static const Duration _cacheTtl = Duration(minutes: 5);
+  static const List<String> _dohEndpoints = <String>[
+    'https://1.1.1.1/dns-query',
+    'https://dns.google/resolve',
+  ];
 
   int? get port => _server?.port;
   bool get isRunning => _server != null;
@@ -73,53 +79,95 @@ class LocalDohProxy {
     return 'http://127.0.0.1:$activePort/play?url=${Uri.encodeComponent(targetUrl)}';
   }
 
-  Future<String?> _resolveIp(String host) async {
-    if (InternetAddress.tryParse(host) != null) return host;
-    final cached = _ipCache[host];
-    if (cached != null) return cached;
+  Future<String?> _queryDohEndpoint(String endpoint, String host) async {
+    final uri = Uri.parse('$endpoint?name=${Uri.encodeComponent(host)}&type=A');
+    final res = await http.get(
+      uri,
+      headers: const {'Accept': 'application/dns-json'},
+    ).timeout(const Duration(seconds: 4));
+    if (res.statusCode != 200) return null;
 
-    try {
-      final uri = Uri.parse('https://1.1.1.1/dns-query?name=$host&type=A');
-      final res = await http.get(uri, headers: const {
-        'Accept': 'application/dns-json'
-      }).timeout(const Duration(seconds: 5));
-      if (res.statusCode != 200) return null;
+    final data = jsonDecode(res.body);
+    if (data is! Map<String, dynamic>) return null;
+    final answers = data['Answer'] as List<dynamic>?;
+    if (answers == null) return null;
 
-      final data = jsonDecode(res.body);
-      if (data is! Map<String, dynamic>) return null;
-      final answers = data['Answer'] as List<dynamic>?;
-      if (answers == null) return null;
-
-      for (final item in answers) {
-        if (item is Map<String, dynamic> &&
-            item['type'] == 1 &&
-            item['data'] is String) {
-          final ip = (item['data'] as String).trim();
-          if (InternetAddress.tryParse(ip) != null) {
-            _ipCache[host] = ip;
-            return ip;
-          }
+    for (final item in answers) {
+      if (item is Map<String, dynamic> &&
+          item['type'] == 1 &&
+          item['data'] is String) {
+        final ip = (item['data'] as String).trim();
+        if (InternetAddress.tryParse(ip) != null) {
+          return ip;
         }
       }
-    } catch (_) {
-      return null;
     }
     return null;
   }
 
-  Future<IOClient> _createDohClient(Uri targetUri) async {
-    final primaryIp = await _resolveIp(targetUri.host);
-    final ioClient = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 10)
-      ..badCertificateCallback = (_, __, ___) => false;
+  Future<String?> _resolveIp(String host) async {
+    if (InternetAddress.tryParse(host) != null) return host;
 
-    ioClient.connectionFactory = (uri, proxyHost, proxyPort) async {
-      final ip =
-          (uri.host == targetUri.host) ? primaryIp : await _resolveIp(uri.host);
-      final connectTo = ip ?? uri.host;
-      return Socket.startConnect(connectTo, uri.port);
-    };
+    final cached = _ipCache[host];
+    if (cached != null && !cached.isExpired) {
+      return cached.ip;
+    }
+
+    for (final endpoint in _dohEndpoints) {
+      try {
+        final ip = await _queryDohEndpoint(endpoint, host);
+        if (ip != null) {
+          _ipCache[host] =
+              _CachedIp(ip: ip, expiresAt: DateTime.now().add(_cacheTtl));
+          return ip;
+        }
+      } catch (_) {
+        // ลอง endpoint ถัดไป
+      }
+    }
+
+    // สำรอง: ให้ระบบลอง resolve เองถ้า DoH เข้าไม่ถึง
+    try {
+      final addrs = await InternetAddress.lookup(host)
+          .timeout(const Duration(seconds: 4));
+      for (final addr in addrs) {
+        if (addr.type == InternetAddressType.IPv4) {
+          _ipCache[host] = _CachedIp(
+            ip: addr.address,
+            expiresAt: DateTime.now().add(const Duration(seconds: 60)),
+          );
+          return addr.address;
+        }
+      }
+    } catch (_) {}
+
+    return null;
+  }
+
+  IOClient _createDirectHttpClient({String? pinnedIp, String? host}) {
+    final HttpClient ioClient = HttpClient();
+    ioClient.connectionTimeout = const Duration(seconds: 10);
+    ioClient.findProxy = (_) => 'DIRECT';
+    ioClient.badCertificateCallback = (_, __, ___) => false;
+
+    if (pinnedIp != null && host != null) {
+      ioClient.connectionFactory = (uri, proxyHost, proxyPort) async {
+        final connectTo = (uri.host == host) ? pinnedIp : uri.host;
+        return Socket.startConnect(connectTo, uri.port);
+      };
+    }
     return IOClient(ioClient);
+  }
+
+  bool _looksLikePlaylist(Uri targetUri, String contentType, String bodySample) {
+    final path = targetUri.path.toLowerCase();
+    final ct = contentType.toLowerCase();
+    if (path.endsWith('.m3u8') ||
+        ct.contains('mpegurl') ||
+        ct.contains('x-mpegurl')) {
+      return true;
+    }
+    return bodySample.trimLeft().startsWith('#EXTM3U');
   }
 
   String _rewritePlaylist(String content, Uri baseUri) {
@@ -157,16 +205,22 @@ class LocalDohProxy {
     }
 
     IOClient? client;
+    var responseSent = false;
     try {
-      client = await _createDohClient(targetUri);
-      final upstreamReq = http.StreamedRequest(req.method, targetUri);
+      final dohIp = await _resolveIp(targetUri.host);
+      client = _createDirectHttpClient(
+        pinnedIp: dohIp,
+        host: targetUri.host,
+      );
 
-      // ใส่ headers เริ่มต้นจาก VideoPlayerScreen (เช่น Referer / User-Agent)
+      final upstreamReq = http.StreamedRequest(req.method, targetUri)
+        ..followRedirects = true
+        ..maxRedirects = 5;
+
       defaultHeaders.forEach((k, v) {
         upstreamReq.headers[k] = v;
       });
 
-      // ทับด้วย headers ที่ตัวเล่นส่งมาเฉพาะคำขอนี้ (เช่น Range สำหรับ seek)
       req.headers.forEach((name, values) {
         final lower = name.toLowerCase();
         if (lower == 'host' ||
@@ -182,34 +236,68 @@ class LocalDohProxy {
 
       unawaited(upstreamReq.sink.close());
 
-      final upstreamRes = await client.send(upstreamReq);
-      final contentType = upstreamRes.headers['content-type'] ?? '';
-      final isPlaylist = targetUri.path.toLowerCase().endsWith('.m3u8') ||
-          contentType.toLowerCase().contains('mpegurl');
+      http.StreamedResponse upstreamRes;
+      try {
+        upstreamRes = await client.send(upstreamReq);
+      } catch (pinnedErr) {
+        if (dohIp == null) rethrow;
+        // ignore: avoid_print
+        print('PROXY PINNED RETRY: $pinnedErr for $targetUri');
+        client.close();
+        client = _createDirectHttpClient();
+        final retryReq = http.StreamedRequest(req.method, targetUri)
+          ..followRedirects = true
+          ..maxRedirects = 5;
+        retryReq.headers.addAll(upstreamReq.headers);
+        unawaited(retryReq.sink.close());
+        upstreamRes = await client.send(retryReq);
+      }
 
+      final contentType = upstreamRes.headers['content-type'] ?? '';
       req.response.statusCode = upstreamRes.statusCode;
 
-      if (isPlaylist && upstreamRes.statusCode == 200) {
+      if (upstreamRes.statusCode == 200 &&
+          (targetUri.path.toLowerCase().endsWith('.m3u8') ||
+              contentType.toLowerCase().contains('mpegurl'))) {
         final bodyText = await upstreamRes.stream.bytesToString();
         final rewritten = _rewritePlaylist(bodyText, targetUri);
         req.response.headers.set(
             'content-type', 'application/vnd.apple.mpegurl; charset=utf-8');
         req.response.write(rewritten);
+        responseSent = true;
       } else {
-        upstreamRes.headers.forEach((k, v) {
-          final lower = k.toLowerCase();
-          if (lower == 'transfer-encoding' || lower == 'content-length') {
-            return;
-          }
-          req.response.headers.set(k, v);
-        });
-        await req.response.addStream(upstreamRes.stream);
+        final bytes = await upstreamRes.stream.toBytes();
+        final sample = utf8.decode(
+          bytes.length > 64 ? bytes.sublist(0, 64) : bytes,
+          allowMalformed: true,
+        );
+        if (upstreamRes.statusCode == 200 &&
+            _looksLikePlaylist(targetUri, contentType, sample)) {
+          final bodyText = utf8.decode(bytes, allowMalformed: true);
+          final rewritten = _rewritePlaylist(bodyText, targetUri);
+          req.response.headers.set(
+              'content-type', 'application/vnd.apple.mpegurl; charset=utf-8');
+          req.response.write(rewritten);
+          responseSent = true;
+        } else {
+          upstreamRes.headers.forEach((k, v) {
+            final lower = k.toLowerCase();
+            if (lower == 'transfer-encoding' || lower == 'content-length') {
+              return;
+            }
+            req.response.headers.set(k, v);
+          });
+          req.response.add(bytes);
+          responseSent = true;
+        }
       }
     } catch (e) {
       // ignore: avoid_print
       print('PROXY ERROR: $e for $targetUri');
-      if (!req.response.headers.chunkedTransferEncoding) {
-        req.response.statusCode = 502;
+      if (!responseSent) {
+        try {
+          req.response.statusCode = 502;
+        } catch (_) {}
       }
     } finally {
       client?.close();
@@ -226,4 +314,13 @@ class LocalDohProxy {
       await current.close(force: true);
     }
   }
+}
+
+class _CachedIp {
+  final String ip;
+  final DateTime expiresAt;
+
+  const _CachedIp({required this.ip, required this.expiresAt});
+
+  bool get isExpired => DateTime.now().isAfter(expiresAt);
 }
