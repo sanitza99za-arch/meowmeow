@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'app_theme.dart';
 import 'models.dart';
 import 'movie_detail_screen.dart';
+import 'stream_url_helper.dart';
 import 'video_player_screen.dart';
 import 'web_video_sniffer.dart';
 
@@ -326,17 +327,14 @@ class _EpisodeScreenState extends State<EpisodeScreen> {
     final rawUrl = station.url.trim();
     if (rawUrl.isEmpty) return;
 
-    final lower = rawUrl.toLowerCase();
-    final isDirectStream = lower.contains('.m3u8') || lower.contains('.mp4');
-
-    String finalUrl = rawUrl;
+    var finalUrl = rawUrl;
     final headers = <String, String>{
       if (station.referer.trim().isNotEmpty) 'Referer': station.referer.trim(),
       if (station.userAgent.trim().isNotEmpty)
         'User-Agent': station.userAgent.trim(),
     };
 
-    if (!isDirectStream) {
+    if (StreamUrlHelper.shouldUseWebSniffer(rawUrl)) {
       final sniffed = await WebVideoSnifferScreen.sniff(context, rawUrl);
       if (sniffed == null || !context.mounted) return;
       finalUrl = sniffed.videoUrl;
