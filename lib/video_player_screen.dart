@@ -97,6 +97,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   bool _proxyAttemptedForCurrentUrl = false;
   bool _handlingPrimaryError = false;
   String? _lastTrackedUrl;
+  String? _proxyDiagError;
 
   bool _isInitialized = false;
   bool _showControls = true;
@@ -303,6 +304,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
       _forceProxyForCurrentUrl = false;
       _proxyAttemptedForCurrentUrl = false;
       _handlingPrimaryError = false;
+      _proxyDiagError = null;
       _activeHeaders = nextHeaders.isEmpty ? widget.headers : nextHeaders;
       _activeTitle = _formatEpisodeTitle(station, index);
       _activeImageUrl = station.image.trim().isNotEmpty
@@ -512,6 +514,31 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     });
   }
 
+  void _captureAndShowProxyError({String? fallbackLabel}) {
+    final rawLastError = _dohProxy.lastError?.trim();
+    final msg = (rawLastError != null && rawLastError.isNotEmpty)
+        ? rawLastError
+        : (fallbackLabel ?? '').trim();
+    if (msg.isEmpty || !mounted) return;
+
+    setState(() => _proxyDiagError = msg);
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            'Proxy: $msg',
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white, fontSize: 12),
+          ),
+          backgroundColor: Colors.red.shade900.withValues(alpha: 0.92),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 6),
+        ),
+      );
+  }
+
   bool _shouldUseProxy(String rawUrl) {
     if (kIsWeb || _proxyHostKeywords.isEmpty) return false;
     final uri = Uri.tryParse(rawUrl.trim());
@@ -553,6 +580,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
       return _dohProxy.buildProxyUrl(trimmed);
     } catch (e) {
       debugPrint('⚠️ DOH PROXY START ERROR: $e');
+      if (mounted) {
+        setState(() => _proxyDiagError = 'Start error: $e');
+      }
       return trimmed;
     }
   }
@@ -577,6 +607,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     setState(() {
       _useFallbackPlayer = false;
       _isInitialized = false;
+      _proxyDiagError = null;
     });
 
     await _initVideoPlayer();
@@ -665,8 +696,11 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
             return;
           } catch (proxyErr) {
             debugPrint('🔥 FALLBACK PROXY RETRY ERROR: $proxyErr');
+            _captureAndShowProxyError(fallbackLabel: 'Fallback Proxy: $proxyErr');
           }
         }
+      } else {
+        _captureAndShowProxyError(fallbackLabel: 'Fallback: $e');
       }
       setState(() => _isInitialized = true);
       _isRestoringPosition = false;
@@ -679,6 +713,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
       _forceProxyForCurrentUrl = false;
       _proxyAttemptedForCurrentUrl = false;
       _handlingPrimaryError = false;
+      _proxyDiagError = null;
     }
 
     _cancelAutoNextCountdown(markCancelled: false);
@@ -835,6 +870,62 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
     );
   }
 
+  Widget _buildProxyDiagBanner() {
+    final msg = _proxyDiagError;
+    if (msg == null || msg.isEmpty) return const SizedBox.shrink();
+
+    return Positioned(
+      left: 12,
+      right: 12,
+      bottom: 16,
+      child: Material(
+        color: Colors.black.withValues(alpha: 0.88),
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: Colors.redAccent.withValues(alpha: 0.7)),
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.bug_report_outlined,
+                  color: Colors.redAccent, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Proxy: $msg',
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.refresh, color: Colors.white70, size: 18),
+                onPressed: () {
+                  _proxyAttemptedForCurrentUrl = false;
+                  _forceProxyForCurrentUrl = false;
+                  setState(() {
+                    _proxyDiagError = null;
+                    _useFallbackPlayer = false;
+                    _isInitialized = false;
+                  });
+                  unawaited(_initVideoPlayer());
+                },
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.close, color: Colors.white54, size: 18),
+                onPressed: () => setState(() => _proxyDiagError = null),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_isCheckingVip) {
@@ -929,6 +1020,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
                               _cancelAutoNextCountdown(markCancelled: true),
                           onPlayNow: _handleNextEpisode,
                         ),
+                      _buildProxyDiagBanner(),
                     ],
                   ),
                 )
